@@ -1,0 +1,67 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://patrol_enemy.gd" id="1_lfngp"]
+
+[sub_resource type="CapsuleShape3D" id="CapsuleShape3D_r6haa"]
+radius = 0.32
+height = 1.1
+
+[sub_resource type="CapsuleMesh" id="CapsuleMesh_hv1e7"]
+radius = 0.32
+height = 1.1
+
+[sub_resource type="SphereMesh" id="SphereMesh_gd5gs"]
+radius = 0.25
+height = 0.5
+
+[sub_resource type="SphereMesh" id="SphereMesh_eyes"]
+radius = 0.07
+height = 0.14
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_hm87n"]
+albedo_color = Color(0.78, 0.2, 0.2, 1)
+roughness = 0.55
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_dt0sn"]
+albedo_color = Color(1, 0.45, 0.45, 1)
+roughness = 0.35
+emission_enabled = true
+emission = Color(0.8, 0.2, 0.2, 1)
+emission_energy_multiplier = 0.8
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_eye"]
+albedo_color = Color(0.35, 0.55, 1, 1)
+roughness = 0.1
+emission_enabled = true
+emission = Color(0.2, 0.4, 1, 1)
+emission_energy_multiplier = 1.8
+
+[node name="PatrolEnemy" type="CharacterBody3D"]
+script = ExtResource("1_lfngp")
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="."]
+position = Vector3(0, 0.95, 0)
+shape = SubResource("CapsuleShape3D_r6haa")
+
+[node name="BodyMesh" type="MeshInstance3D" parent="."]
+position = Vector3(0, 0.95, 0)
+mesh = SubResource("CapsuleMesh_hv1e7")
+material_override = SubResource("StandardMaterial3D_hm87n")
+
+[node name="HeadMesh" type="MeshInstance3D" parent="."]
+position = Vector3(0, 1.75, 0)
+mesh = SubResource("SphereMesh_gd5gs")
+material_override = SubResource("StandardMaterial3D_dt0sn")
+
+[node name="EyeLeft" type="MeshInstance3D" parent="HeadMesh"]
+position = Vector3(-0.1, 0.02, -0.22)
+mesh = SubResource("SphereMesh_eyes")
+material_override = SubResource("StandardMaterial3D_eye")
+
+[node name="EyeRight" type="MeshInstance3D" parent="HeadMesh"]
+position = Vector3(0.1, 0.02, -0.22)
+mesh = SubResource("SphereMesh_eyes")
+material_override = SubResource("StandardMaterial3D_eye")
+
+[node name="Eye" type="Marker3D" parent="."]
+position = Vector3(0, 1.6, 0)

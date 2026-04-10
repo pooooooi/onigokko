@@ -1,0 +1,715 @@
+[gd_scene format=3]
+
+[sub_resource type="BoxMesh" id="BoxMesh_unit"]
+size = Vector3(1, 1, 1)
+
+[sub_resource type="BoxShape3D" id="BoxShape3D_unit"]
+size = Vector3(1, 1, 1)
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_floor"]
+albedo_color = Color(0.1, 0.125, 0.15, 1)
+roughness = 0.88
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_wall"]
+albedo_color = Color(0.33, 0.38, 0.43, 1)
+roughness = 0.82
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_start"]
+albedo_color = Color(0.18, 0.62, 0.34, 1)
+roughness = 0.9
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_exit"]
+albedo_color = Color(0.78, 0.44, 0.11, 1)
+roughness = 0.85
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_code"]
+albedo_color = Color(0.28, 0.7, 0.94, 1)
+roughness = 0.4
+emission_enabled = true
+emission = Color(0.1, 0.38, 0.65, 1)
+emission_energy_multiplier = 1.6
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_locker"]
+albedo_color = Color(0.22, 0.28, 0.34, 1)
+metallic = 0.5
+roughness = 0.45
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_locker_trim"]
+albedo_color = Color(0.95, 0.52, 0.23, 1)
+roughness = 0.2
+emission_enabled = true
+emission = Color(0.9, 0.4, 0.1, 1)
+emission_energy_multiplier = 1.9
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_beacon"]
+albedo_color = Color(0.86, 0.86, 0.24, 1)
+roughness = 0.2
+emission_enabled = true
+emission = Color(1, 0.9, 0.2, 1)
+emission_energy_multiplier = 2.8
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_ceiling"]
+albedo_color = Color(0.12, 0.15, 0.18, 1)
+roughness = 0.9
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_strip"]
+albedo_color = Color(0.2, 0.8, 1, 1)
+roughness = 0.2
+emission_enabled = true
+emission = Color(0.1, 0.7, 1, 1)
+emission_energy_multiplier = 3.2
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_gate"]
+albedo_color = Color(0.8, 0.24, 0.18, 1)
+roughness = 0.55
+
+[node name="GrayboxMap" type="Node3D"]
+
+[node name="MapGeometry" type="Node3D" parent="."]
+
+[node name="Floor" type="StaticBody3D" parent="MapGeometry"]
+position = Vector3(0, -0.5, 0)
+scale = Vector3(40, 1, 40)
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="MapGeometry/Floor"]
+shape = SubResource("BoxShape3D_unit")
+
+[node name="MeshInstance3D" type="MeshInstance3D" parent="MapGeometry/Floor"]
+mesh = SubResource("BoxMesh_unit")
+material_override = SubResource("StandardMaterial3D_floor")
+
+[node name="Ceiling" type="StaticBody3D" parent="MapGeometry"]
+position = Vector3(0, 4.5, 0)
+scale = Vector3(40, 1, 40)
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="MapGeometry/Ceiling"]
+shape = SubResource("BoxShape3D_unit")
+
+[node name="MeshInstance3D" type="MeshInstance3D" parent="MapGeometry/Ceiling"]
+mesh = SubResource("BoxMesh_unit")
+material_override = SubResource("StandardMaterial3D_ceiling")
+
+[node name="OuterWalls" type="Node3D" parent="MapGeometry"]
+
+[node name="WallNorth" type="StaticBody3D" parent="MapGeometry/OuterWalls"]
+position = Vector3(0, 1.5, -20)
+scale = Vector3(40, 3, 1)
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="MapGeometry/OuterWalls/WallNorth"]
+shape = SubResource("BoxShape3D_unit")
+
+[node name="MeshInstance3D" type="MeshInstance3D" parent="MapGeometry/OuterWalls/WallNorth"]
+mesh = SubResource("BoxMesh_unit")
+material_override = SubResource("StandardMaterial3D_wall")
+
+[node name="WallSouth" type="StaticBody3D" parent="MapGeometry/OuterWalls"]
+position = Vector3(0, 1.5, 20)
+scale = Vector3(40, 3, 1)
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="MapGeometry/OuterWalls/WallSouth"]
+shape = SubResource("BoxShape3D_unit")
+
+[node name="MeshInstance3D" type="MeshInstance3D" parent="MapGeometry/OuterWalls/WallSouth"]
+mesh = SubResource("BoxMesh_unit")
+material_override = SubResource("StandardMaterial3D_wall")
+
+[node name="WallWest" type="StaticBody3D" parent="MapGeometry/OuterWalls"]
+position = Vector3(-20, 1.5, 0)
+scale = Vector3(1, 3, 40)
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="MapGeometry/OuterWalls/WallWest"]
+shape = SubResource("BoxShape3D_unit")
+
+[node name="MeshInstance3D" type="MeshInstance3D" parent="MapGeometry/OuterWalls/WallWest"]
+mesh = SubResource("BoxMesh_unit")
+material_override = SubResource("StandardMaterial3D_wall")
+
+[node name="WallEast" type="StaticBody3D" parent="MapGeometry/OuterWalls"]
+position = Vector3(20, 1.5, 0)
+scale = Vector3(1, 3, 40)
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="MapGeometry/OuterWalls/WallEast"]
+shape = SubResource("BoxShape3D_unit")
+
+[node name="MeshInstance3D" type="MeshInstance3D" parent="MapGeometry/OuterWalls/WallEast"]
+mesh = SubResource("BoxMesh_unit")
+material_override = SubResource("StandardMaterial3D_wall")
+
+[node name="InnerWalls" type="Node3D" parent="MapGeometry"]
+
+[node name="WallA" type="StaticBody3D" parent="MapGeometry/InnerWalls"]
+position = Vector3(-8, 1.5, -6)
+scale = Vector3(1, 3, 24)
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="MapGeometry/InnerWalls/WallA"]
+shape = SubResource("BoxShape3D_unit")
+
+[node name="MeshInstance3D" type="MeshInstance3D" parent="MapGeometry/InnerWalls/WallA"]
+mesh = SubResource("BoxMesh_unit")
+material_override = SubResource("StandardMaterial3D_wall")
+
+[node name="WallB" type="StaticBody3D" parent="MapGeometry/InnerWalls"]
+position = Vector3(-8, 1.5, 14)
+scale = Vector3(1, 3, 8)
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="MapGeometry/InnerWalls/WallB"]
+shape = SubResource("BoxShape3D_unit")
+
+[node name="MeshInstance3D" type="MeshInstance3D" parent="MapGeometry/InnerWalls/WallB"]
+mesh = SubResource("BoxMesh_unit")
+material_override = SubResource("StandardMaterial3D_wall")
+
+[node name="WallC" type="StaticBody3D" parent="MapGeometry/InnerWalls"]
+position = Vector3(8, 1.5, -14)
+scale = Vector3(1, 3, 12)
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="MapGeometry/InnerWalls/WallC"]
+shape = SubResource("BoxShape3D_unit")
+
+[node name="MeshInstance3D" type="MeshInstance3D" parent="MapGeometry/InnerWalls/WallC"]
+mesh = SubResource("BoxMesh_unit")
+material_override = SubResource("StandardMaterial3D_wall")
+
+[node name="WallD" type="StaticBody3D" parent="MapGeometry/InnerWalls"]
+position = Vector3(8, 1.5, 0)
+scale = Vector3(1, 3, 12)
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="MapGeometry/InnerWalls/WallD"]
+shape = SubResource("BoxShape3D_unit")
+
+[node name="MeshInstance3D" type="MeshInstance3D" parent="MapGeometry/InnerWalls/WallD"]
+mesh = SubResource("BoxMesh_unit")
+material_override = SubResource("StandardMaterial3D_wall")
+
+[node name="WallE" type="StaticBody3D" parent="MapGeometry/InnerWalls"]
+position = Vector3(8, 1.5, 14)
+scale = Vector3(1, 3, 10)
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="MapGeometry/InnerWalls/WallE"]
+shape = SubResource("BoxShape3D_unit")
+
+[node name="MeshInstance3D" type="MeshInstance3D" parent="MapGeometry/InnerWalls/WallE"]
+mesh = SubResource("BoxMesh_unit")
+material_override = SubResource("StandardMaterial3D_wall")
+
+[node name="WallF1" type="StaticBody3D" parent="MapGeometry/InnerWalls"]
+position = Vector3(-18, 1.5, 8)
+scale = Vector3(4, 3, 1)
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="MapGeometry/InnerWalls/WallF1"]
+shape = SubResource("BoxShape3D_unit")
+
+[node name="MeshInstance3D" type="MeshInstance3D" parent="MapGeometry/InnerWalls/WallF1"]
+mesh = SubResource("BoxMesh_unit")
+material_override = SubResource("StandardMaterial3D_wall")
+
+[node name="WallF2" type="StaticBody3D" parent="MapGeometry/InnerWalls"]
+position = Vector3(-11, 1.5, 8)
+scale = Vector3(6, 3, 1)
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="MapGeometry/InnerWalls/WallF2"]
+shape = SubResource("BoxShape3D_unit")
+
+[node name="MeshInstance3D" type="MeshInstance3D" parent="MapGeometry/InnerWalls/WallF2"]
+mesh = SubResource("BoxMesh_unit")
+material_override = SubResource("StandardMaterial3D_wall")
+
+[node name="WallG" type="StaticBody3D" parent="MapGeometry/InnerWalls"]
+position = Vector3(-2, 1.5, 8)
+scale = Vector3(10, 3, 1)
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="MapGeometry/InnerWalls/WallG"]
+shape = SubResource("BoxShape3D_unit")
+
+[node name="MeshInstance3D" type="MeshInstance3D" parent="MapGeometry/InnerWalls/WallG"]
+mesh = SubResource("BoxMesh_unit")
+material_override = SubResource("StandardMaterial3D_wall")
+
+[node name="WallH" type="StaticBody3D" parent="MapGeometry/InnerWalls"]
+position = Vector3(10, 1.5, 8)
+scale = Vector3(12, 3, 1)
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="MapGeometry/InnerWalls/WallH"]
+shape = SubResource("BoxShape3D_unit")
+
+[node name="MeshInstance3D" type="MeshInstance3D" parent="MapGeometry/InnerWalls/WallH"]
+mesh = SubResource("BoxMesh_unit")
+material_override = SubResource("StandardMaterial3D_wall")
+
+[node name="WallI" type="StaticBody3D" parent="MapGeometry/InnerWalls"]
+position = Vector3(-4, 1.5, -8)
+scale = Vector3(8, 3, 1)
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="MapGeometry/InnerWalls/WallI"]
+shape = SubResource("BoxShape3D_unit")
+
+[node name="MeshInstance3D" type="MeshInstance3D" parent="MapGeometry/InnerWalls/WallI"]
+mesh = SubResource("BoxMesh_unit")
+material_override = SubResource("StandardMaterial3D_wall")
+
+[node name="WallJ" type="StaticBody3D" parent="MapGeometry/InnerWalls"]
+position = Vector3(6, 1.5, -8)
+scale = Vector3(6, 3, 1)
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="MapGeometry/InnerWalls/WallJ"]
+shape = SubResource("BoxShape3D_unit")
+
+[node name="MeshInstance3D" type="MeshInstance3D" parent="MapGeometry/InnerWalls/WallJ"]
+mesh = SubResource("BoxMesh_unit")
+material_override = SubResource("StandardMaterial3D_wall")
+
+[node name="WallK1" type="StaticBody3D" parent="MapGeometry/InnerWalls"]
+position = Vector3(10, 1.5, -8)
+scale = Vector3(4, 3, 1)
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="MapGeometry/InnerWalls/WallK1"]
+shape = SubResource("BoxShape3D_unit")
+
+[node name="MeshInstance3D" type="MeshInstance3D" parent="MapGeometry/InnerWalls/WallK1"]
+mesh = SubResource("BoxMesh_unit")
+material_override = SubResource("StandardMaterial3D_wall")
+
+[node name="WallK2" type="StaticBody3D" parent="MapGeometry/InnerWalls"]
+position = Vector3(17.5, 1.5, -8)
+scale = Vector3(5, 3, 1)
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="MapGeometry/InnerWalls/WallK2"]
+shape = SubResource("BoxShape3D_unit")
+
+[node name="MeshInstance3D" type="MeshInstance3D" parent="MapGeometry/InnerWalls/WallK2"]
+mesh = SubResource("BoxMesh_unit")
+material_override = SubResource("StandardMaterial3D_wall")
+
+[node name="CentralBlock" type="StaticBody3D" parent="MapGeometry/InnerWalls"]
+position = Vector3(0, 1.5, 0)
+scale = Vector3(4, 3, 4)
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="MapGeometry/InnerWalls/CentralBlock"]
+shape = SubResource("BoxShape3D_unit")
+
+[node name="MeshInstance3D" type="MeshInstance3D" parent="MapGeometry/InnerWalls/CentralBlock"]
+mesh = SubResource("BoxMesh_unit")
+material_override = SubResource("StandardMaterial3D_wall")
+
+[node name="GuidanceStrips" type="Node3D" parent="MapGeometry"]
+
+[node name="StripMainNorth" type="MeshInstance3D" parent="MapGeometry/GuidanceStrips"]
+position = Vector3(8, 0.03, -11)
+scale = Vector3(8, 0.05, 0.18)
+mesh = SubResource("BoxMesh_unit")
+material_override = SubResource("StandardMaterial3D_strip")
+
+[node name="StripMainSouth" type="MeshInstance3D" parent="MapGeometry/GuidanceStrips"]
+position = Vector3(8, 0.03, 11)
+scale = Vector3(8, 0.05, 0.18)
+mesh = SubResource("BoxMesh_unit")
+material_override = SubResource("StandardMaterial3D_strip")
+
+[node name="StripEastHall" type="MeshInstance3D" parent="MapGeometry/GuidanceStrips"]
+position = Vector3(16.5, 0.03, 1)
+scale = Vector3(0.18, 0.05, 9)
+mesh = SubResource("BoxMesh_unit")
+material_override = SubResource("StandardMaterial3D_strip")
+
+[node name="StripSouthHall" type="MeshInstance3D" parent="MapGeometry/GuidanceStrips"]
+position = Vector3(-8.5, 0.03, 16.5)
+scale = Vector3(9.5, 0.05, 0.18)
+mesh = SubResource("BoxMesh_unit")
+material_override = SubResource("StandardMaterial3D_strip")
+
+[node name="Landmarks" type="Node3D" parent="."]
+
+[node name="FacilityLights" type="Node3D" parent="."]
+
+[node name="LightA" type="OmniLight3D" parent="FacilityLights"]
+position = Vector3(-15, 3.2, 15)
+light_color = Color(0.55, 0.78, 1, 1)
+light_energy = 1.2
+omni_range = 14.0
+
+[node name="LightB" type="OmniLight3D" parent="FacilityLights"]
+position = Vector3(-10, 3.2, 7)
+light_color = Color(0.55, 0.78, 1, 1)
+light_energy = 1.0
+omni_range = 13.0
+
+[node name="LightC" type="OmniLight3D" parent="FacilityLights"]
+position = Vector3(0, 3.2, 7)
+light_color = Color(0.55, 0.78, 1, 1)
+light_energy = 1.0
+omni_range = 13.0
+
+[node name="LightD" type="OmniLight3D" parent="FacilityLights"]
+position = Vector3(10, 3.2, 7)
+light_color = Color(0.55, 0.78, 1, 1)
+light_energy = 1.0
+omni_range = 13.0
+
+[node name="LightE" type="OmniLight3D" parent="FacilityLights"]
+position = Vector3(18, 3.2, -5)
+light_color = Color(0.55, 0.78, 1, 1)
+light_energy = 1.0
+omni_range = 13.0
+
+[node name="LightExit" type="OmniLight3D" parent="FacilityLights"]
+position = Vector3(15, 3.2, -15)
+light_color = Color(1, 0.55, 0.35, 1)
+light_energy = 1.5
+omni_range = 14.0
+
+[node name="StartArea" type="Node3D" parent="Landmarks"]
+position = Vector3(-15, 0, 15)
+
+[node name="StartPad" type="MeshInstance3D" parent="Landmarks/StartArea"]
+position = Vector3(0, 0.05, 0)
+scale = Vector3(3, 0.1, 3)
+mesh = SubResource("BoxMesh_unit")
+material_override = SubResource("StandardMaterial3D_start")
+
+[node name="SpawnPoint" type="Marker3D" parent="Landmarks/StartArea"]
+position = Vector3(0, 1, 0)
+
+[node name="StartSign" type="Label3D" parent="Landmarks/StartArea"]
+position = Vector3(0, 2, -1.4)
+billboard = 1
+text = "START ZONE"
+
+[node name="ExitTerminalArea" type="Node3D" parent="Landmarks"]
+position = Vector3(15, 0, -15)
+
+[node name="ExitPad" type="MeshInstance3D" parent="Landmarks/ExitTerminalArea"]
+position = Vector3(0, 0.05, 0)
+scale = Vector3(3, 0.1, 3)
+mesh = SubResource("BoxMesh_unit")
+material_override = SubResource("StandardMaterial3D_exit")
+
+[node name="TerminalBase" type="StaticBody3D" parent="Landmarks/ExitTerminalArea"]
+position = Vector3(0, 0.75, 0)
+scale = Vector3(1.2, 1.5, 0.6)
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="Landmarks/ExitTerminalArea/TerminalBase"]
+shape = SubResource("BoxShape3D_unit")
+
+[node name="MeshInstance3D" type="MeshInstance3D" parent="Landmarks/ExitTerminalArea/TerminalBase"]
+mesh = SubResource("BoxMesh_unit")
+material_override = SubResource("StandardMaterial3D_exit")
+
+[node name="TerminalScreen" type="MeshInstance3D" parent="Landmarks/ExitTerminalArea"]
+position = Vector3(0, 1.8, -0.35)
+scale = Vector3(0.9, 0.5, 0.05)
+mesh = SubResource("BoxMesh_unit")
+material_override = SubResource("StandardMaterial3D_code")
+
+[node name="CodeInputPoint" type="Marker3D" parent="Landmarks/ExitTerminalArea"]
+position = Vector3(0, 1.2, 1.4)
+
+[node name="ExitSign" type="Label3D" parent="Landmarks/ExitTerminalArea"]
+position = Vector3(0, 2.3, -1.9)
+billboard = 1
+text = "EMERGENCY EXIT"
+
+[node name="ExitDoor" type="AnimatableBody3D" parent="Landmarks/ExitTerminalArea"]
+position = Vector3(0, 1.2, -1.7)
+scale = Vector3(1.8, 2.4, 0.3)
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="Landmarks/ExitTerminalArea/ExitDoor"]
+shape = SubResource("BoxShape3D_unit")
+
+[node name="MeshInstance3D" type="MeshInstance3D" parent="Landmarks/ExitTerminalArea/ExitDoor"]
+mesh = SubResource("BoxMesh_unit")
+material_override = SubResource("StandardMaterial3D_gate")
+
+[node name="DoorOpenTarget" type="Marker3D" parent="Landmarks/ExitTerminalArea"]
+position = Vector3(2.5, 1.2, -1.7)
+
+[node name="EscapeWalkPoint" type="Marker3D" parent="Landmarks/ExitTerminalArea"]
+position = Vector3(0, 0.2, -3.2)
+
+[node name="CodeLetterSpots" type="Node3D" parent="Landmarks"]
+
+[node name="CodeSpotA" type="Node3D" parent="Landmarks/CodeLetterSpots"]
+position = Vector3(-15, 0, -15)
+
+[node name="Pedestal" type="StaticBody3D" parent="Landmarks/CodeLetterSpots/CodeSpotA"]
+position = Vector3(0, 0.6, 0)
+scale = Vector3(1, 1.2, 1)
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="Landmarks/CodeLetterSpots/CodeSpotA/Pedestal"]
+shape = SubResource("BoxShape3D_unit")
+
+[node name="MeshInstance3D" type="MeshInstance3D" parent="Landmarks/CodeLetterSpots/CodeSpotA/Pedestal"]
+mesh = SubResource("BoxMesh_unit")
+material_override = SubResource("StandardMaterial3D_wall")
+
+[node name="Socket" type="MeshInstance3D" parent="Landmarks/CodeLetterSpots/CodeSpotA"]
+position = Vector3(0, 1.25, 0)
+scale = Vector3(0.45, 0.18, 0.45)
+mesh = SubResource("BoxMesh_unit")
+material_override = SubResource("StandardMaterial3D_code")
+
+[node name="LetterSpawnPoint" type="Marker3D" parent="Landmarks/CodeLetterSpots/CodeSpotA"]
+position = Vector3(0, 1.4, 0)
+
+[node name="CodeSpotB" type="Node3D" parent="Landmarks/CodeLetterSpots"]
+position = Vector3(0, 0, 14)
+
+[node name="Pedestal" type="StaticBody3D" parent="Landmarks/CodeLetterSpots/CodeSpotB"]
+position = Vector3(0, 0.6, 0)
+scale = Vector3(1, 1.2, 1)
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="Landmarks/CodeLetterSpots/CodeSpotB/Pedestal"]
+shape = SubResource("BoxShape3D_unit")
+
+[node name="MeshInstance3D" type="MeshInstance3D" parent="Landmarks/CodeLetterSpots/CodeSpotB/Pedestal"]
+mesh = SubResource("BoxMesh_unit")
+material_override = SubResource("StandardMaterial3D_wall")
+
+[node name="Socket" type="MeshInstance3D" parent="Landmarks/CodeLetterSpots/CodeSpotB"]
+position = Vector3(0, 1.25, 0)
+scale = Vector3(0.45, 0.18, 0.45)
+mesh = SubResource("BoxMesh_unit")
+material_override = SubResource("StandardMaterial3D_code")
+
+[node name="LetterSpawnPoint" type="Marker3D" parent="Landmarks/CodeLetterSpots/CodeSpotB"]
+position = Vector3(0, 1.4, 0)
+
+[node name="CodeSpotC" type="Node3D" parent="Landmarks/CodeLetterSpots"]
+position = Vector3(14, 0, 0)
+
+[node name="Pedestal" type="StaticBody3D" parent="Landmarks/CodeLetterSpots/CodeSpotC"]
+position = Vector3(0, 0.6, 0)
+scale = Vector3(1, 1.2, 1)
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="Landmarks/CodeLetterSpots/CodeSpotC/Pedestal"]
+shape = SubResource("BoxShape3D_unit")
+
+[node name="MeshInstance3D" type="MeshInstance3D" parent="Landmarks/CodeLetterSpots/CodeSpotC/Pedestal"]
+mesh = SubResource("BoxMesh_unit")
+material_override = SubResource("StandardMaterial3D_wall")
+
+[node name="Socket" type="MeshInstance3D" parent="Landmarks/CodeLetterSpots/CodeSpotC"]
+position = Vector3(0, 1.25, 0)
+scale = Vector3(0.45, 0.18, 0.45)
+mesh = SubResource("BoxMesh_unit")
+material_override = SubResource("StandardMaterial3D_code")
+
+[node name="LetterSpawnPoint" type="Marker3D" parent="Landmarks/CodeLetterSpots/CodeSpotC"]
+position = Vector3(0, 1.4, 0)
+
+[node name="EnemyPatrolRoute" type="Node3D" parent="Landmarks"]
+
+[node name="PointA" type="Marker3D" parent="Landmarks/EnemyPatrolRoute"]
+position = Vector3(13, 0.2, -14)
+
+[node name="PointB" type="Marker3D" parent="Landmarks/EnemyPatrolRoute"]
+position = Vector3(13, 0.2, -7)
+
+[node name="PointC" type="Marker3D" parent="Landmarks/EnemyPatrolRoute"]
+position = Vector3(18, 0.2, -4)
+
+[node name="PointD" type="Marker3D" parent="Landmarks/EnemyPatrolRoute"]
+position = Vector3(18, 0.2, 7)
+
+[node name="PointE" type="Marker3D" parent="Landmarks/EnemyPatrolRoute"]
+position = Vector3(18, 0.2, 15)
+
+[node name="PointF" type="Marker3D" parent="Landmarks/EnemyPatrolRoute"]
+position = Vector3(10, 0.2, 19)
+
+[node name="PointG" type="Marker3D" parent="Landmarks/EnemyPatrolRoute"]
+position = Vector3(0, 0.2, 19)
+
+[node name="PointH" type="Marker3D" parent="Landmarks/EnemyPatrolRoute"]
+position = Vector3(-10, 0.2, 19)
+
+[node name="PointI" type="Marker3D" parent="Landmarks/EnemyPatrolRoute"]
+position = Vector3(-15, 0.2, 15)
+
+[node name="PointJ" type="Marker3D" parent="Landmarks/EnemyPatrolRoute"]
+position = Vector3(-15, 0.2, 7)
+
+[node name="PointK" type="Marker3D" parent="Landmarks/EnemyPatrolRoute"]
+position = Vector3(-9, 0.2, 7)
+
+[node name="PointL" type="Marker3D" parent="Landmarks/EnemyPatrolRoute"]
+position = Vector3(-3, 0.2, 7)
+
+[node name="PointM" type="Marker3D" parent="Landmarks/EnemyPatrolRoute"]
+position = Vector3(7, 0.2, 7)
+
+[node name="PointN" type="Marker3D" parent="Landmarks/EnemyPatrolRoute"]
+position = Vector3(13, 0.2, 7)
+
+[node name="LureSpots" type="Node3D" parent="Landmarks"]
+
+[node name="LureSpotA" type="Node3D" parent="Landmarks/LureSpots"]
+position = Vector3(-12, 0, -2)
+
+[node name="BeaconBody" type="StaticBody3D" parent="Landmarks/LureSpots/LureSpotA"]
+position = Vector3(0, 0.6, 0)
+scale = Vector3(0.8, 1.2, 0.8)
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="Landmarks/LureSpots/LureSpotA/BeaconBody"]
+shape = SubResource("BoxShape3D_unit")
+
+[node name="MeshInstance3D" type="MeshInstance3D" parent="Landmarks/LureSpots/LureSpotA/BeaconBody"]
+mesh = SubResource("BoxMesh_unit")
+material_override = SubResource("StandardMaterial3D_beacon")
+
+[node name="LurePoint" type="Marker3D" parent="Landmarks/LureSpots/LureSpotA"]
+position = Vector3(0, 1.1, 0)
+
+[node name="BeaconTop" type="MeshInstance3D" parent="Landmarks/LureSpots/LureSpotA"]
+position = Vector3(0, 1.45, 0)
+scale = Vector3(0.35, 0.2, 0.35)
+mesh = SubResource("BoxMesh_unit")
+material_override = SubResource("StandardMaterial3D_code")
+
+[node name="BeaconLabel" type="Label3D" parent="Landmarks/LureSpots/LureSpotA"]
+position = Vector3(0, 2.15, 0)
+billboard = 1
+text = "LURE Q"
+
+[node name="LureSpotB" type="Node3D" parent="Landmarks/LureSpots"]
+position = Vector3(5, 0, 15)
+
+[node name="BeaconBody" type="StaticBody3D" parent="Landmarks/LureSpots/LureSpotB"]
+position = Vector3(0, 0.6, 0)
+scale = Vector3(0.8, 1.2, 0.8)
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="Landmarks/LureSpots/LureSpotB/BeaconBody"]
+shape = SubResource("BoxShape3D_unit")
+
+[node name="MeshInstance3D" type="MeshInstance3D" parent="Landmarks/LureSpots/LureSpotB/BeaconBody"]
+mesh = SubResource("BoxMesh_unit")
+material_override = SubResource("StandardMaterial3D_beacon")
+
+[node name="LurePoint" type="Marker3D" parent="Landmarks/LureSpots/LureSpotB"]
+position = Vector3(0, 1.1, 0)
+
+[node name="BeaconTop" type="MeshInstance3D" parent="Landmarks/LureSpots/LureSpotB"]
+position = Vector3(0, 1.45, 0)
+scale = Vector3(0.35, 0.2, 0.35)
+mesh = SubResource("BoxMesh_unit")
+material_override = SubResource("StandardMaterial3D_code")
+
+[node name="BeaconLabel" type="Label3D" parent="Landmarks/LureSpots/LureSpotB"]
+position = Vector3(0, 2.15, 0)
+billboard = 1
+text = "LURE Q"
+
+[node name="HideSpots" type="Node3D" parent="Landmarks"]
+
+[node name="LockerA" type="Node3D" parent="Landmarks/HideSpots"]
+position = Vector3(-15, 0, 10)
+
+[node name="LockerBody" type="StaticBody3D" parent="Landmarks/HideSpots/LockerA"]
+position = Vector3(0, 1, 0)
+scale = Vector3(1.2, 2, 0.3)
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="Landmarks/HideSpots/LockerA/LockerBody"]
+shape = SubResource("BoxShape3D_unit")
+
+[node name="MeshInstance3D" type="MeshInstance3D" parent="Landmarks/HideSpots/LockerA/LockerBody"]
+mesh = SubResource("BoxMesh_unit")
+material_override = SubResource("StandardMaterial3D_locker")
+
+[node name="LockerTrim" type="MeshInstance3D" parent="Landmarks/HideSpots/LockerA"]
+position = Vector3(0, 1.15, 0.17)
+scale = Vector3(0.85, 1.15, 0.08)
+mesh = SubResource("BoxMesh_unit")
+material_override = SubResource("StandardMaterial3D_locker_trim")
+
+[node name="LockerLabel" type="Label3D" parent="Landmarks/HideSpots/LockerA"]
+position = Vector3(0, 2.35, 0.45)
+billboard = 1
+text = "LOCKER"
+
+[node name="InteractArea" type="Area3D" parent="Landmarks/HideSpots/LockerA"]
+position = Vector3(0, 1, 1.15)
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="Landmarks/HideSpots/LockerA/InteractArea"]
+scale = Vector3(1.2, 2, 1)
+shape = SubResource("BoxShape3D_unit")
+
+[node name="HidePoint" type="Marker3D" parent="Landmarks/HideSpots/LockerA"]
+position = Vector3(0, 0.2, -0.9)
+
+[node name="ExitPoint" type="Marker3D" parent="Landmarks/HideSpots/LockerA"]
+position = Vector3(0, 0.2, 1.8)
+
+[node name="LockerB" type="Node3D" parent="Landmarks/HideSpots"]
+position = Vector3(-2, 0, -14)
+
+[node name="LockerBody" type="StaticBody3D" parent="Landmarks/HideSpots/LockerB"]
+position = Vector3(0, 1, 0)
+scale = Vector3(1.2, 2, 0.3)
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="Landmarks/HideSpots/LockerB/LockerBody"]
+shape = SubResource("BoxShape3D_unit")
+
+[node name="MeshInstance3D" type="MeshInstance3D" parent="Landmarks/HideSpots/LockerB/LockerBody"]
+mesh = SubResource("BoxMesh_unit")
+material_override = SubResource("StandardMaterial3D_locker")
+
+[node name="LockerTrim" type="MeshInstance3D" parent="Landmarks/HideSpots/LockerB"]
+position = Vector3(0, 1.15, 0.17)
+scale = Vector3(0.85, 1.15, 0.08)
+mesh = SubResource("BoxMesh_unit")
+material_override = SubResource("StandardMaterial3D_locker_trim")
+
+[node name="LockerLabel" type="Label3D" parent="Landmarks/HideSpots/LockerB"]
+position = Vector3(0, 2.35, 0.45)
+billboard = 1
+text = "LOCKER"
+
+[node name="InteractArea" type="Area3D" parent="Landmarks/HideSpots/LockerB"]
+position = Vector3(0, 1, 1.15)
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="Landmarks/HideSpots/LockerB/InteractArea"]
+scale = Vector3(1.2, 2, 1)
+shape = SubResource("BoxShape3D_unit")
+
+[node name="HidePoint" type="Marker3D" parent="Landmarks/HideSpots/LockerB"]
+position = Vector3(0, 0.2, -0.9)
+
+[node name="ExitPoint" type="Marker3D" parent="Landmarks/HideSpots/LockerB"]
+position = Vector3(0, 0.2, 1.8)
+
+[node name="LockerC" type="Node3D" parent="Landmarks/HideSpots"]
+position = Vector3(15, 0, 10)
+
+[node name="LockerBody" type="StaticBody3D" parent="Landmarks/HideSpots/LockerC"]
+position = Vector3(0, 1, 0)
+scale = Vector3(1.2, 2, 0.3)
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="Landmarks/HideSpots/LockerC/LockerBody"]
+shape = SubResource("BoxShape3D_unit")
+
+[node name="MeshInstance3D" type="MeshInstance3D" parent="Landmarks/HideSpots/LockerC/LockerBody"]
+mesh = SubResource("BoxMesh_unit")
+material_override = SubResource("StandardMaterial3D_locker")
+
+[node name="LockerTrim" type="MeshInstance3D" parent="Landmarks/HideSpots/LockerC"]
+position = Vector3(0, 1.15, 0.17)
+scale = Vector3(0.85, 1.15, 0.08)
+mesh = SubResource("BoxMesh_unit")
+material_override = SubResource("StandardMaterial3D_locker_trim")
+
+[node name="LockerLabel" type="Label3D" parent="Landmarks/HideSpots/LockerC"]
+position = Vector3(0, 2.35, 0.45)
+billboard = 1
+text = "LOCKER"
+
+[node name="InteractArea" type="Area3D" parent="Landmarks/HideSpots/LockerC"]
+position = Vector3(0, 1, 1.15)
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="Landmarks/HideSpots/LockerC/InteractArea"]
+scale = Vector3(1.2, 2, 1)
+shape = SubResource("BoxShape3D_unit")
+
+[node name="HidePoint" type="Marker3D" parent="Landmarks/HideSpots/LockerC"]
+position = Vector3(0, 0.2, -0.9)
+
+[node name="ExitPoint" type="Marker3D" parent="Landmarks/HideSpots/LockerC"]
+position = Vector3(0, 0.2, 1.8)

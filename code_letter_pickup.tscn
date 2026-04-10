@@ -1,0 +1,32 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://code_letter_pickup.gd" id="1_2m5od"]
+
+[sub_resource type="SphereShape3D" id="SphereShape3D_2ktrm"]
+radius = 0.45
+
+[sub_resource type="SphereMesh" id="SphereMesh_5rk13"]
+radius = 0.25
+height = 0.5
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_3x5xh"]
+albedo_color = Color(0.85, 0.92, 1, 1)
+roughness = 0.2
+emission_enabled = true
+emission = Color(0.5, 0.65, 0.95, 1)
+emission_energy_multiplier = 1.4
+
+[node name="CodeLetterPickup" type="Area3D"]
+script = ExtResource("1_2m5od")
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="."]
+shape = SubResource("SphereShape3D_2ktrm")
+
+[node name="MeshInstance3D" type="MeshInstance3D" parent="."]
+mesh = SubResource("SphereMesh_5rk13")
+material_override = SubResource("StandardMaterial3D_3x5xh")
+
+[node name="Label3D" type="Label3D" parent="."]
+position = Vector3(0, 0.45, 0)
+billboard = 1
+text = "A"
