@@ -372,7 +372,7 @@ position = Vector3(0, 1, 0)
 [node name="StartSign" type="Label3D" parent="Landmarks/StartArea"]
 position = Vector3(0, 2, -1.4)
 billboard = 1
-text = "START ZONE"
+text = "開始エリア"
 
 [node name="ExitTerminalArea" type="Node3D" parent="Landmarks"]
 position = Vector3(15, 0, -15)
@@ -406,7 +406,7 @@ position = Vector3(0, 1.2, 1.4)
 [node name="ExitSign" type="Label3D" parent="Landmarks/ExitTerminalArea"]
 position = Vector3(0, 2.3, -1.9)
 billboard = 1
-text = "EMERGENCY EXIT"
+text = "非常口"
 
 [node name="ExitDoor" type="AnimatableBody3D" parent="Landmarks/ExitTerminalArea"]
 position = Vector3(0, 1.2, -1.7)
@@ -568,7 +568,7 @@ material_override = SubResource("StandardMaterial3D_code")
 [node name="BeaconLabel" type="Label3D" parent="Landmarks/LureSpots/LureSpotA"]
 position = Vector3(0, 2.15, 0)
 billboard = 1
-text = "LURE Q"
+text = "ベルポイント"
 
 [node name="LureSpotB" type="Node3D" parent="Landmarks/LureSpots"]
 position = Vector3(5, 0, 15)
@@ -596,7 +596,7 @@ material_override = SubResource("StandardMaterial3D_code")
 [node name="BeaconLabel" type="Label3D" parent="Landmarks/LureSpots/LureSpotB"]
 position = Vector3(0, 2.15, 0)
 billboard = 1
-text = "LURE Q"
+text = "ベルポイント"
 
 [node name="HideSpots" type="Node3D" parent="Landmarks"]
 
@@ -623,7 +623,7 @@ material_override = SubResource("StandardMaterial3D_locker_trim")
 [node name="LockerLabel" type="Label3D" parent="Landmarks/HideSpots/LockerA"]
 position = Vector3(0, 2.35, 0.45)
 billboard = 1
-text = "LOCKER"
+text = "ロッカー"
 
 [node name="InteractArea" type="Area3D" parent="Landmarks/HideSpots/LockerA"]
 position = Vector3(0, 1, 1.15)
@@ -661,7 +661,7 @@ material_override = SubResource("StandardMaterial3D_locker_trim")
 [node name="LockerLabel" type="Label3D" parent="Landmarks/HideSpots/LockerB"]
 position = Vector3(0, 2.35, 0.45)
 billboard = 1
-text = "LOCKER"
+text = "ロッカー"
 
 [node name="InteractArea" type="Area3D" parent="Landmarks/HideSpots/LockerB"]
 position = Vector3(0, 1, 1.15)
@@ -699,7 +699,7 @@ material_override = SubResource("StandardMaterial3D_locker_trim")
 [node name="LockerLabel" type="Label3D" parent="Landmarks/HideSpots/LockerC"]
 position = Vector3(0, 2.35, 0.45)
 billboard = 1
-text = "LOCKER"
+text = "ロッカー"
 
 [node name="InteractArea" type="Area3D" parent="Landmarks/HideSpots/LockerC"]
 position = Vector3(0, 1, 1.15)

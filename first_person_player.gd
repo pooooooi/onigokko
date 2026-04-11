@@ -5,6 +5,9 @@ extends CharacterBody3D
 @export var mouse_sensitivity: float = 0.002
 @export var touch_look_sensitivity: float = 0.004
 @export var touch_move_radius: float = 90.0
+@export var move_zone_width_ratio: float = 0.45
+@export var move_zone_top_ratio: float = 0.28
+@export var touch_look_max_relative: float = 55.0
 
 @onready var head: Node3D = $Head
 
@@ -17,6 +20,7 @@ var mobile_look_touch_id := -1
 var mobile_move_origin := Vector2.ZERO
 var mobile_move_vector := Vector2.ZERO
 var mobile_run_pressed := false
+var mobile_ui_exclusion_rect := Rect2(0.0, 0.0, 0.0, 0.0)
 
 func _ready() -> void:
 	if mobile_mode:
@@ -88,14 +92,12 @@ func set_controls_enabled(enabled: bool) -> void:
 	controls_enabled = enabled
 	movement_enabled = enabled
 	if not controls_enabled:
-		mobile_move_vector = Vector2.ZERO
-		mobile_run_pressed = false
+		_reset_mobile_touch_state()
 
 func set_movement_enabled(enabled: bool) -> void:
 	movement_enabled = enabled
 	if not movement_enabled:
-		mobile_move_vector = Vector2.ZERO
-		mobile_run_pressed = false
+		_reset_mobile_touch_state()
 
 func reset_to(target_position: Vector3, yaw_degrees: float = 0.0) -> void:
 	global_position = target_position
@@ -105,6 +107,9 @@ func reset_to(target_position: Vector3, yaw_degrees: float = 0.0) -> void:
 
 func set_mobile_run_pressed(pressed: bool) -> void:
 	mobile_run_pressed = pressed
+
+func set_mobile_ui_exclusion_rect(rect: Rect2) -> void:
+	mobile_ui_exclusion_rect = rect
 
 func _apply_look_delta(relative: Vector2, sensitivity: float) -> void:
 	rotate_y(-relative.x * sensitivity)
@@ -120,12 +125,12 @@ func _handle_touch_input(event: InputEvent) -> void:
 		if touch.pressed:
 			if not controls_enabled:
 				return
-			var half_screen_x := get_viewport().get_visible_rect().size.x * 0.5
-			if touch.position.x < half_screen_x and mobile_move_touch_id == -1:
+			var role := _classify_mobile_touch_role(touch.position)
+			if role == "move" and mobile_move_touch_id == -1:
 				mobile_move_touch_id = touch.index
 				mobile_move_origin = touch.position
 				mobile_move_vector = Vector2.ZERO
-			elif touch.position.x >= half_screen_x and mobile_look_touch_id == -1:
+			elif role == "look" and mobile_look_touch_id == -1:
 				mobile_look_touch_id = touch.index
 		else:
 			if touch.index == mobile_move_touch_id:
@@ -145,4 +150,32 @@ func _handle_touch_input(event: InputEvent) -> void:
 			delta = delta.limit_length(touch_move_radius)
 			mobile_move_vector = delta / touch_move_radius
 		elif drag.index == mobile_look_touch_id:
-			_apply_look_delta(drag.relative, touch_look_sensitivity)
+			var clamped_relative := drag.relative.limit_length(touch_look_max_relative)
+			_apply_look_delta(clamped_relative, touch_look_sensitivity)
+
+func _classify_mobile_touch_role(position: Vector2) -> String:
+	var viewport_size := get_viewport().get_visible_rect().size
+	if viewport_size.x <= 0.0 or viewport_size.y <= 0.0:
+		return ""
+
+	if mobile_ui_exclusion_rect.has_area() and mobile_ui_exclusion_rect.has_point(position):
+		return ""
+
+	var move_zone_right: float = viewport_size.x * clamp(move_zone_width_ratio, 0.2, 0.7)
+	var move_zone_top: float = viewport_size.y * clamp(move_zone_top_ratio, 0.0, 0.75)
+	var in_move_zone: bool = position.x <= move_zone_right and position.y >= move_zone_top
+	if in_move_zone:
+		return "move"
+
+	var look_zone_left := viewport_size.x * 0.42
+	if position.x >= look_zone_left:
+		return "look"
+
+	return ""
+
+func _reset_mobile_touch_state() -> void:
+	mobile_move_touch_id = -1
+	mobile_look_touch_id = -1
+	mobile_move_origin = Vector2.ZERO
+	mobile_move_vector = Vector2.ZERO
+	mobile_run_pressed = false

@@ -147,12 +147,32 @@ func is_searching() -> bool:
 func get_state_name() -> String:
 	match current_state:
 		BehaviorState.PATROL:
-			return "PATROL"
+			return "巡回"
 		BehaviorState.SEARCH:
-			return "SEARCH"
+			return "捜索"
 		BehaviorState.CHASE:
-			return "CHASE"
-	return "PATROL"
+			return "追跡"
+	return "巡回"
+
+func warp_to_nearest_patrol(world_position: Vector3) -> void:
+	if patrol_points.is_empty():
+		return
+
+	var nearest_index := _nearest_patrol_index(world_position)
+	if nearest_index < 0:
+		return
+
+	global_position = patrol_points[nearest_index] + Vector3(0, 0.2, 0)
+	velocity = Vector3.ZERO
+	patrol_index = (nearest_index + 1) % patrol_points.size()
+	current_state = BehaviorState.PATROL
+	chase_lost_sight_timer = 0.0
+	search_timer = 0.0
+	target_visible_now = false
+	last_seen_position = global_position
+	search_origin_position = global_position
+	search_target_position = global_position
+	_update_eye_visual(current_state, false)
 
 func _physics_process(delta: float) -> void:
 	if not is_active:

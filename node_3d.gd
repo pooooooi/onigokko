@@ -19,6 +19,53 @@ const AUDIO_SAMPLE_RATE: int = 22050
 const AUDIO_NEAR_DISTANCE: float = 20.0
 const AUDIO_CLOSE_DISTANCE: float = 7.5
 const AUDIO_APPROACH_SPEED_REF: float = 4.8
+const AUDIO_UNLOCK_RETRY_INTERVAL: float = 0.45
+const POWER_FUSE_REQUIRED: int = 2
+const POWER_FUSE_INTERACT_DISTANCE: float = 2.45
+const BLACKOUT_DURATION_MIN: float = 8.0
+const BLACKOUT_DURATION_MAX: float = 13.0
+const SECURITY_SWEEP_DURATION_MIN: float = 9.0
+const SECURITY_SWEEP_DURATION_MAX: float = 15.0
+const SHUTTER_DURATION_MIN: float = 10.0
+const SHUTTER_DURATION_MAX: float = 16.0
+const TERMINAL_ALARM_LOCKOUT: float = 14.0
+const RUN_RECORD_CONFIG_PATH: String = "user://run_records.cfg"
+const DIFFICULTY_ORDER: Array[String] = ["CASUAL", "NORMAL", "HARD"]
+const DESIGN_STYLE_ORDER: Array[String] = ["CLASSIC", "HYBRID"]
+const DIFFICULTY_LABELS: Dictionary = {
+	"CASUAL": "カジュアル",
+	"NORMAL": "ノーマル",
+	"HARD": "ハード"
+}
+const DESIGN_STYLE_LABELS: Dictionary = {
+	"CLASSIC": "クラシック（現行）",
+	"HYBRID": "SFモジュラー（素材）"
+}
+const SPACE_KIT_GLB_BASE_PATH: String = "res://assets/kenney_modular-space-kit_1.0/Models/GLB format/"
+const SURVIVOR_MODEL_PATH: String = "res://assets/kenney_animated-characters-survivors/Model/characterMedium.fbx"
+const DIFFICULTY_SETTINGS: Dictionary = {
+	"CASUAL": {
+		"enemy_speed_mult": 0.88,
+		"enemy_detection_mult": 0.9,
+		"enemy_learning_mult": 0.8,
+		"lure_bonus": 1,
+		"catches_limit": 6
+	},
+	"NORMAL": {
+		"enemy_speed_mult": 1.0,
+		"enemy_detection_mult": 1.0,
+		"enemy_learning_mult": 1.0,
+		"lure_bonus": 0,
+		"catches_limit": 5
+	},
+	"HARD": {
+		"enemy_speed_mult": 1.14,
+		"enemy_detection_mult": 1.12,
+		"enemy_learning_mult": 1.2,
+		"lure_bonus": -1,
+		"catches_limit": 4
+	}
+}
 
 @onready var player: CharacterBody3D = $Player
 
@@ -36,6 +83,11 @@ var locker_interact_areas: Array[Area3D] = []
 var locker_hide_points: Array[Marker3D] = []
 var locker_exit_points: Array[Marker3D] = []
 var lure_spot_markers: Array[Marker3D] = []
+var power_fuse_root: Node3D
+var power_fuse_nodes: Array[Node3D] = []
+var power_fuse_indicator_meshes: Array[MeshInstance3D] = []
+var power_fuse_indicator_lights: Array[OmniLight3D] = []
+var power_fuse_active: Array[bool] = []
 
 var required_signature: String = ""
 var collected_letters: Array[String] = []
@@ -54,6 +106,9 @@ var ui_root: Control
 var terminal_panel: PanelContainer
 var terminal_info_label: Label
 var code_edit: LineEdit
+var terminal_letter_buttons: Array[Button] = []
+var terminal_backspace_button: Button
+var terminal_submit_button: Button
 var escape_fade_rect: ColorRect
 
 var mobile_controls_root: Control
@@ -64,10 +119,14 @@ var mobile_interact_button: Button
 
 var mode_panel: PanelContainer
 var mode_info_label: Label
+var difficulty_option: OptionButton
+var design_option: OptionButton
 var fixed_mode_button: Button
 var random_mode_button: Button
 var clear_panel: PanelContainer
 var clear_title_label: Label
+var clear_stats_label: Label
+var retry_run_button: Button
 var return_title_button: Button
 
 var terminal_unlocked := false
@@ -81,19 +140,58 @@ var bgm_player: AudioStreamPlayer
 var heartbeat_player: AudioStreamPlayer
 var audio_threat_level := 0.0
 var audio_unlocked := false
+var audio_unlock_retry_timer := 0.0
 var school_dressing_root: Node3D
+var selected_difficulty: String = "NORMAL"
+var selected_design_style: String = "HYBRID"
+var current_layout_random := false
+var run_time_sec := 0.0
+var catch_count := 0
+var best_time_by_mode: Dictionary = {}
+var facility_lights: Array[OmniLight3D] = []
+var facility_light_base_visible: Array[bool] = []
+var facility_light_base_energy: Array[float] = []
+var sun_base_energy := 0.35
+var blackout_active := false
+var blackout_timer := 0.0
+var blackout_next_timer := 0.0
+var blackout_count := 0
+var security_sweep_active := false
+var security_sweep_timer := 0.0
+var security_sweep_next_timer := 0.0
+var security_sweep_count := 0
+var shutter_active := false
+var shutter_timer := 0.0
+var shutter_next_timer := 0.0
+var shutter_count := 0
+var shutter_barrier_body: StaticBody3D
+var shutter_candidate_points: Array[Dictionary] = []
+var terminal_lockout_timer := 0.0
+var terminal_failed_attempts := 0
+var enemy_runtime_base_stats: Dictionary = {}
+var asset_base_info_cache: Dictionary = {}
+var passage_hint_root: Node3D
 
 func _ready() -> void:
 	randomize()
 	_build_audio()
 	_build_ui()
+	_load_run_records()
 	_set_player_controls(false)
 	_show_mode_select()
 
 func _process(delta: float) -> void:
+	_sync_mobile_touch_exclusion_rect()
+	_update_mobile_audio_unlock(delta)
 	_update_audio_mix(delta)
 	if not game_started:
 		return
+	if not game_cleared and not escape_sequence_running:
+		run_time_sec += delta
+	terminal_lockout_timer = maxf(0.0, terminal_lockout_timer - delta)
+	_update_blackout_event(delta)
+	_update_security_sweep_event(delta)
+	_update_shutter_event(delta)
 	_update_prompt_text()
 	_update_enemy_learning(delta)
 	_update_lure_cooldown(delta)
@@ -102,7 +200,7 @@ func _process(delta: float) -> void:
 
 func _unhandled_input(event: InputEvent) -> void:
 	if _is_audio_unlock_event(event):
-		_unlock_audio_playback()
+		_request_audio_unlock()
 
 	if not game_started:
 		return
@@ -143,13 +241,24 @@ func _handle_interact_action() -> bool:
 		_collect_pickup(pickup)
 		return true
 
+	var fuse_index := _get_nearby_power_fuse_index()
+	if fuse_index >= 0:
+		_activate_power_fuse(fuse_index)
+		return true
+
 	if _is_player_near_terminal():
+		if not _is_power_restored():
+			clear_label.text = "端末はオフラインです。先に施設電源を復旧してください。"
+			return true
+		if terminal_lockout_timer > 0.0:
+			clear_label.text = "端末ロック中: %s" % _format_run_time(terminal_lockout_timer)
+			return true
 		if terminal_unlocked:
 			_escape_game()
 		elif collected_letters.size() == 3:
 			_open_terminal_panel()
 		else:
-			terminal_info_label.text = "Collect all 3 letters first."
+			terminal_info_label.text = "先に3文字をすべて集めてください。"
 		return true
 
 	return false
@@ -159,8 +268,12 @@ func _show_mode_select() -> void:
 	mode_panel.visible = true
 	if clear_panel != null:
 		clear_panel.visible = false
-	mode_info_label.text = "Select map style"
-	status_label.text = "Choose fixed layout or random generated layout."
+	if difficulty_option != null:
+		difficulty_option.selected = max(0, DIFFICULTY_ORDER.find(selected_difficulty))
+	if design_option != null:
+		design_option.selected = max(0, DESIGN_STYLE_ORDER.find(selected_design_style))
+	_refresh_mode_info_text()
+	status_label.text = "固定マップかランダムマップを選んでください。"
 	prompt_label.text = ""
 	clear_label.text = ""
 	_set_player_controls(false)
@@ -168,11 +281,11 @@ func _show_mode_select() -> void:
 	_set_mobile_controls_visible(false)
 
 func _on_select_fixed_mode() -> void:
-	_unlock_audio_playback()
+	_request_audio_unlock()
 	_start_game(false)
 
 func _on_select_random_mode() -> void:
-	_unlock_audio_playback()
+	_request_audio_unlock()
 	_start_game(true)
 
 func _start_game(use_random_layout: bool) -> void:
@@ -180,9 +293,10 @@ func _start_game(use_random_layout: bool) -> void:
 		return
 
 	_reset_runtime_state()
+	current_layout_random = use_random_layout
 	_prepare_map(use_random_layout)
 	if not _resolve_map_nodes():
-		clear_label.text = "Map setup failed."
+		clear_label.text = "マップの初期化に失敗しました。"
 		return
 	_apply_abandoned_school_dressing()
 
@@ -204,7 +318,16 @@ func _start_game(use_random_layout: bool) -> void:
 
 	_spawn_code_letters()
 	_spawn_enemy()
-	clear_label.text = "Find 3 code letters and escape."
+	_set_enemy_target_hidden(false)
+	_apply_selected_difficulty_to_session()
+	_setup_power_fuses()
+	_setup_blackout_system()
+	_setup_security_sweep_system()
+	_setup_shutter_system()
+	clear_label.text = "電源を復旧し、3文字を集めて脱出しよう。難易度: %s / デザイン: %s" % [
+		_difficulty_label(selected_difficulty),
+		_design_style_label(selected_design_style)
+	]
 	_update_status_text()
 
 func _reset_runtime_state() -> void:
@@ -224,15 +347,39 @@ func _reset_runtime_state() -> void:
 	hidden_locker_index = -1
 	lure_charges = MAX_LURE_CHARGES
 	lure_cooldown_timer = 0.0
+	run_time_sec = 0.0
+	catch_count = 0
+	blackout_count = 0
+	blackout_timer = 0.0
+	blackout_next_timer = 0.0
+	security_sweep_count = 0
+	security_sweep_timer = 0.0
+	security_sweep_next_timer = 0.0
+	shutter_count = 0
+	shutter_timer = 0.0
+	shutter_next_timer = 0.0
+	shutter_candidate_points.clear()
+	terminal_lockout_timer = 0.0
+	terminal_failed_attempts = 0
 	terminal_unlocked = false
 	game_cleared = false
 	code_entry_open = false
 	escape_sequence_running = false
 	audio_threat_level = 0.0
+	_set_blackout_active(false)
+	_set_security_sweep_active(false)
+	_set_shutter_active(false)
+	_clear_power_fuses()
+	_clear_lighting_cache()
+	asset_base_info_cache.clear()
+	passage_hint_root = null
+	enemy_runtime_base_stats.clear()
 	prompt_label.text = ""
 	clear_label.text = ""
 	if clear_panel != null:
 		clear_panel.visible = false
+	if clear_stats_label != null:
+		clear_stats_label.text = ""
 	if escape_fade_rect != null:
 		escape_fade_rect.modulate.a = 0.0
 
@@ -356,13 +503,19 @@ func _apply_abandoned_school_dressing() -> void:
 	school_dressing_root = Node3D.new()
 	school_dressing_root.name = "AbandonedSchoolDressing"
 	map_root.add_child(school_dressing_root)
+	_set_base_geometry_visuals(true)
 
 	_retheme_school_materials()
 	_restyle_landmark_labels()
 	_restyle_facility_lights()
-	_add_abandoned_school_props(school_dressing_root)
+	if selected_design_style == "HYBRID":
+		_apply_space_modular_redesign(school_dressing_root)
+		_build_gap_hint_markers(school_dressing_root)
+	else:
+		_add_abandoned_school_props(school_dressing_root)
 
 func _retheme_school_materials() -> void:
+	var use_hybrid_palette := selected_design_style == "HYBRID"
 	var floor_material := _make_school_material(Color(0.16, 0.15, 0.14, 1.0), 0.97)
 	var wall_material := _make_school_material(Color(0.36, 0.35, 0.33, 1.0), 0.93)
 	var ceiling_material := _make_school_material(Color(0.21, 0.2, 0.19, 1.0), 0.95)
@@ -370,6 +523,14 @@ func _retheme_school_materials() -> void:
 	var rusty_gate_material := _make_school_material(Color(0.49, 0.2, 0.16, 1.0), 0.86, 0.1)
 	var terminal_body_material := _make_school_material(Color(0.26, 0.28, 0.28, 1.0), 0.88, 0.12)
 	var terminal_screen_material := _make_school_material(Color(0.06, 0.18, 0.15, 1.0), 0.45, 0.0, Color(0.08, 0.25, 0.21, 1.0), 0.65)
+	if use_hybrid_palette:
+		floor_material = _make_school_material(Color(0.11, 0.13, 0.17, 1.0), 0.95)
+		wall_material = _make_school_material(Color(0.24, 0.29, 0.35, 1.0), 0.88, 0.06)
+		ceiling_material = _make_school_material(Color(0.12, 0.15, 0.18, 1.0), 0.94)
+		stripe_material = _make_school_material(Color(0.14, 0.44, 0.52, 1.0), 0.82, 0.12, Color(0.08, 0.35, 0.44, 1.0), 0.55)
+		rusty_gate_material = _make_school_material(Color(0.2, 0.33, 0.39, 1.0), 0.78, 0.24)
+		terminal_body_material = _make_school_material(Color(0.2, 0.28, 0.32, 1.0), 0.8, 0.2)
+		terminal_screen_material = _make_school_material(Color(0.05, 0.2, 0.24, 1.0), 0.42, 0.0, Color(0.04, 0.42, 0.5, 1.0), 0.9)
 
 	var floor_mesh := map_root.get_node_or_null("MapGeometry/Floor/MeshInstance3D") as MeshInstance3D
 	if floor_mesh != null:
@@ -407,32 +568,77 @@ func _retheme_school_materials() -> void:
 	if exit_door_mesh != null:
 		exit_door_mesh.material_override = rusty_gate_material
 
+func _set_base_geometry_visuals(visible: bool) -> void:
+	if map_root == null:
+		return
+
+	var direct_mesh_paths := [
+		"MapGeometry/Floor/MeshInstance3D",
+		"MapGeometry/Ceiling/MeshInstance3D"
+	]
+	for mesh_path in direct_mesh_paths:
+		var mesh := map_root.get_node_or_null(mesh_path) as VisualInstance3D
+		if mesh != null:
+			mesh.visible = visible
+
+	var strips_root := map_root.get_node_or_null("MapGeometry/GuidanceStrips")
+	if strips_root != null:
+		for strip in strips_root.get_children():
+			var strip_mesh := strip as VisualInstance3D
+			if strip_mesh != null:
+				strip_mesh.visible = visible
+
+	for walls_path in ["MapGeometry/OuterWalls", "MapGeometry/InnerWalls"]:
+		var walls_root := map_root.get_node_or_null(walls_path)
+		if walls_root == null:
+			continue
+		for wall in walls_root.get_children():
+			var wall_mesh := wall.get_node_or_null("MeshInstance3D") as VisualInstance3D
+			if wall_mesh != null:
+				wall_mesh.visible = visible
+
 func _restyle_landmark_labels() -> void:
 	var start_sign := map_root.get_node_or_null("Landmarks/StartArea/StartSign") as Label3D
 	if start_sign != null:
-		start_sign.text = "OLD SCHOOL WING"
-		start_sign.modulate = Color(0.78, 0.9, 0.78, 1.0)
+		if selected_design_style == "HYBRID":
+			start_sign.text = "区画 A-01"
+			start_sign.modulate = Color(0.55, 0.9, 0.98, 1.0)
+		else:
+			start_sign.text = "旧校舎棟"
+			start_sign.modulate = Color(0.78, 0.9, 0.78, 1.0)
 
 	var exit_sign := map_root.get_node_or_null("Landmarks/ExitTerminalArea/ExitSign") as Label3D
 	if exit_sign != null:
-		exit_sign.text = "MAIN GATE"
-		exit_sign.modulate = Color(0.95, 0.78, 0.7, 1.0)
+		if selected_design_style == "HYBRID":
+			exit_sign.text = "エアロック"
+			exit_sign.modulate = Color(0.92, 0.95, 1.0, 1.0)
+		else:
+			exit_sign.text = "正門"
+			exit_sign.modulate = Color(0.95, 0.78, 0.7, 1.0)
 
 	var locker_root := map_root.get_node_or_null("Landmarks/HideSpots")
 	if locker_root != null:
 		for locker in locker_root.get_children():
 			var locker_label := locker.get_node_or_null("LockerLabel") as Label3D
 			if locker_label != null:
-				locker_label.text = "LOCKER"
-				locker_label.modulate = Color(0.9, 0.86, 0.7, 1.0)
+				if selected_design_style == "HYBRID":
+					locker_label.text = "シェルターポッド"
+					locker_label.modulate = Color(0.78, 0.92, 1.0, 1.0)
+				else:
+					locker_label.text = "ロッカー"
+					locker_label.modulate = Color(0.9, 0.86, 0.7, 1.0)
 
 	var lure_root := map_root.get_node_or_null("Landmarks/LureSpots")
 	if lure_root != null:
 		for lure_spot in lure_root.get_children():
 			var beacon_label := lure_spot.get_node_or_null("BeaconLabel") as Label3D
 			if beacon_label != null:
-				beacon_label.text = "BELL POINT"
-				beacon_label.modulate = Color(0.95, 0.9, 0.65, 1.0)
+				if selected_design_style == "HYBRID":
+					beacon_label.text = "ノイズ端末"
+					beacon_label.modulate = Color(0.62, 0.95, 1.0, 1.0)
+				else:
+					beacon_label.text = "ベルポイント"
+					beacon_label.modulate = Color(0.95, 0.9, 0.65, 1.0)
 
 func _restyle_facility_lights() -> void:
 	var lights_root := map_root.get_node_or_null("FacilityLights")
@@ -444,21 +650,35 @@ func _restyle_facility_lights() -> void:
 		var light := child as OmniLight3D
 		if light == null:
 			continue
-		light.light_color = Color(0.95, 0.92, 0.8, 1.0)
-		if light_index % 5 == 0:
-			light.visible = false
-		elif light_index % 3 == 0:
-			light.light_energy = 0.26
+		if selected_design_style == "HYBRID":
+			light.light_color = Color(0.62, 0.9, 1.0, 1.0)
+			if light_index % 6 == 0:
+				light.visible = false
+			elif light_index % 2 == 0:
+				light.light_energy = 0.58 + randf() * 0.18
+			else:
+				light.visible = true
+				light.light_energy = 0.38 + randf() * 0.14
 		else:
-			light.visible = true
-			light.light_energy = 0.48 + randf() * 0.24
+			light.light_color = Color(0.95, 0.92, 0.8, 1.0)
+			if light_index % 5 == 0:
+				light.visible = false
+			elif light_index % 3 == 0:
+				light.light_energy = 0.26
+			else:
+				light.visible = true
+				light.light_energy = 0.48 + randf() * 0.24
 		light.omni_range = maxf(light.omni_range, 11.0)
 		light_index += 1
 
 	var sun := get_node_or_null("DirectionalLight3D") as DirectionalLight3D
 	if sun != null:
-		sun.light_color = Color(0.54, 0.62, 0.66, 1.0)
-		sun.light_energy = 0.26
+		if selected_design_style == "HYBRID":
+			sun.light_color = Color(0.36, 0.55, 0.66, 1.0)
+			sun.light_energy = 0.14
+		else:
+			sun.light_color = Color(0.54, 0.62, 0.66, 1.0)
+			sun.light_energy = 0.26
 
 func _add_abandoned_school_props(parent: Node3D) -> void:
 	var chalkboard_material := _make_school_material(Color(0.07, 0.14, 0.11, 1.0), 0.95)
@@ -490,10 +710,10 @@ func _add_abandoned_school_props(parent: Node3D) -> void:
 		_add_prop_box(board_node, "Frame", Vector3(0, 0, 0), Vector3(board_width, 1.95, 0.08), board_frame_material)
 		_add_prop_box(board_node, "Board", Vector3(0, 0, 0.01), Vector3(board_width - 0.22, 1.72, 0.03), chalkboard_material)
 
-	var sign_a := _add_wall_sign(parent, "ClassSignA", "2-1 CLASSROOM", Vector3(-3.6, 2.3, -19.38), 0.0, paper_material)
+	var sign_a := _add_wall_sign(parent, "ClassSignA", "2-1 教室", Vector3(-3.6, 2.3, -19.38), 0.0, paper_material)
 	if sign_a != null:
 		sign_a.modulate = Color(0.9, 0.88, 0.8, 1.0)
-	var sign_b := _add_wall_sign(parent, "ClassSignB", "SCIENCE LAB", Vector3(19.36, 2.2, -4.2), 90.0, paper_material)
+	var sign_b := _add_wall_sign(parent, "ClassSignB", "理科室", Vector3(19.36, 2.2, -4.2), 90.0, paper_material)
 	if sign_b != null:
 		sign_b.modulate = Color(0.86, 0.84, 0.76, 1.0)
 
@@ -534,6 +754,543 @@ func _add_abandoned_school_props(parent: Node3D) -> void:
 	_add_debris_cluster(parent, "DebrisA", Vector3(-9.5, 0.0, 4.5), 9, debris_material, rng)
 	_add_debris_cluster(parent, "DebrisB", Vector3(4.5, 0.0, -2.8), 10, debris_material, rng)
 	_add_debris_cluster(parent, "DebrisC", Vector3(15.8, 0.0, -15.2), 7, debris_material, rng)
+
+func _apply_space_modular_redesign(parent: Node3D) -> void:
+	var wall_detail_asset := SPACE_KIT_GLB_BASE_PATH + "template-wall-detail-a.glb"
+	var gate_asset := SPACE_KIT_GLB_BASE_PATH + "gate-door-window.glb"
+	var cables_asset := SPACE_KIT_GLB_BASE_PATH + "cables.glb"
+
+	if current_layout_random:
+		_apply_space_modular_random_overlay(parent, wall_detail_asset, gate_asset, cables_asset)
+		return
+
+	# Fixed map: rebuild visuals from collision geometry so map visuals and collision remain aligned.
+	_set_base_geometry_visuals(false)
+
+	var floor_asset := SPACE_KIT_GLB_BASE_PATH + "template-floor-big.glb"
+	var wall_asset := SPACE_KIT_GLB_BASE_PATH + "template-wall.glb"
+
+	var rebuilt_root := Node3D.new()
+	rebuilt_root.name = "SpaceModularRebuiltMap"
+	parent.add_child(rebuilt_root)
+
+	_rebuild_space_floor_and_ceiling_from_geometry(rebuilt_root, floor_asset)
+	_rebuild_space_walls_from_geometry(rebuilt_root, wall_asset)
+
+	var accents_root := Node3D.new()
+	accents_root.name = "SpaceAccentProps"
+	rebuilt_root.add_child(accents_root)
+
+	if start_spawn != null:
+		_spawn_asset_instance(accents_root, wall_detail_asset, start_spawn.global_position + Vector3(0.0, 0.55, -1.95), 180.0, 0.16)
+		_spawn_asset_grounded_instance(accents_root, SURVIVOR_MODEL_PATH, start_spawn.global_position + Vector3(1.7, 0.0, -1.2), 205.0, 0.68)
+
+	if terminal_point != null:
+		_spawn_asset_instance(accents_root, gate_asset, terminal_point.global_position + Vector3(0.0, 0.0, -2.2), 180.0, 0.24)
+
+	for index in lure_spot_markers.size():
+		var lure_marker := lure_spot_markers[index]
+		_spawn_asset_instance(
+			accents_root,
+			wall_detail_asset,
+			lure_marker.global_position + Vector3(0.0, 0.55, -0.9),
+			float((index * 173) % 360),
+			0.14
+		)
+
+	var marker_step := maxi(1, int(enemy_patrol_markers.size() / 7))
+	for index in range(0, enemy_patrol_markers.size(), marker_step):
+		var patrol_marker := enemy_patrol_markers[index]
+		_spawn_asset_instance(accents_root, cables_asset, patrol_marker.global_position + Vector3(0.0, 2.75, 0.0), float((index * 43) % 360), 0.24)
+
+func _apply_space_modular_random_overlay(
+	parent: Node3D,
+	wall_detail_asset: String,
+	gate_asset: String,
+	cables_asset: String
+) -> void:
+	# Random map: keep original geometry visible and only add lightweight accents.
+	_set_base_geometry_visuals(true)
+	var overlay_root := Node3D.new()
+	overlay_root.name = "SpaceModularRandomOverlay"
+	parent.add_child(overlay_root)
+
+	if start_spawn != null:
+		_spawn_asset_instance(overlay_root, wall_detail_asset, start_spawn.global_position + Vector3(0.0, 0.55, -1.8), 180.0, 0.15)
+		_spawn_asset_grounded_instance(overlay_root, SURVIVOR_MODEL_PATH, start_spawn.global_position + Vector3(1.4, 0.0, -0.9), 195.0, 0.62)
+
+	if terminal_point != null:
+		_spawn_asset_instance(overlay_root, gate_asset, terminal_point.global_position + Vector3(0.0, 0.0, -2.0), 180.0, 0.22)
+
+	for index in code_spot_markers.size():
+		var marker := code_spot_markers[index]
+		_spawn_asset_instance(
+			overlay_root,
+			wall_detail_asset,
+			marker.global_position + Vector3(0.0, 0.48, -0.95),
+			float((index * 131) % 360),
+			0.12
+		)
+
+	var marker_step := maxi(1, int(enemy_patrol_markers.size() / 6))
+	for index in range(0, enemy_patrol_markers.size(), marker_step):
+		var patrol_marker := enemy_patrol_markers[index]
+		_spawn_asset_instance(overlay_root, cables_asset, patrol_marker.global_position + Vector3(0.0, 2.65, 0.0), float((index * 57) % 360), 0.2)
+
+func _build_gap_hint_markers(parent: Node3D) -> void:
+	if map_root == null:
+		return
+	if passage_hint_root != null and is_instance_valid(passage_hint_root):
+		passage_hint_root.free()
+
+	passage_hint_root = Node3D.new()
+	passage_hint_root.name = "PassageHints"
+	parent.add_child(passage_hint_root)
+
+	var passable_material := _make_school_material(
+		Color(0.12, 0.74, 0.9, 1.0),
+		0.22,
+		0.0,
+		Color(0.1, 0.8, 1.0, 1.0),
+		2.2
+	)
+	var blocked_material := _make_school_material(
+		Color(0.9, 0.23, 0.21, 1.0),
+		0.25,
+		0.0,
+		Color(1.0, 0.2, 0.2, 1.0),
+		2.0
+	)
+
+	var gaps := _collect_inner_wall_gaps()
+	gaps.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+		var a_passable := bool(a["passable"])
+		var b_passable := bool(b["passable"])
+		if a_passable != b_passable:
+			return a_passable and not b_passable
+		return float(a["width"]) > float(b["width"])
+	)
+
+	var marker_count := 0
+	for gap in gaps:
+		if marker_count >= 22:
+			break
+		var position: Vector3 = gap["position"]
+		var width := float(gap["width"])
+		var passable := bool(gap["passable"])
+		var along_x := bool(gap["along_x"])
+		_create_gap_hint_marker(
+			passage_hint_root,
+			position,
+			width,
+			passable,
+			along_x,
+			passable_material,
+			blocked_material
+		)
+		marker_count += 1
+
+func _collect_inner_wall_gaps() -> Array[Dictionary]:
+	var result: Array[Dictionary] = []
+	var inner_root := map_root.get_node_or_null("MapGeometry/InnerWalls")
+	if inner_root == null:
+		return result
+
+	var groups_along_x: Dictionary = {}
+	var groups_along_z: Dictionary = {}
+	for child in inner_root.get_children():
+		var wall_body := child as Node3D
+		if wall_body == null:
+			continue
+		var size := wall_body.scale.abs()
+		if size.x >= size.z:
+			var line_z := snappedf(wall_body.global_position.z, 0.05)
+			var start_x := wall_body.global_position.x - size.x * 0.5
+			var end_x := wall_body.global_position.x + size.x * 0.5
+			_append_gap_interval(groups_along_x, line_z, start_x, end_x, true)
+		else:
+			var line_x := snappedf(wall_body.global_position.x, 0.05)
+			var start_z := wall_body.global_position.z - size.z * 0.5
+			var end_z := wall_body.global_position.z + size.z * 0.5
+			_append_gap_interval(groups_along_z, line_x, start_z, end_z, false)
+
+	_collect_gaps_from_groups(groups_along_x, result)
+	_collect_gaps_from_groups(groups_along_z, result)
+	return result
+
+func _append_gap_interval(
+	group_map: Dictionary,
+	line_value: float,
+	interval_start: float,
+	interval_end: float,
+	along_x: bool
+) -> void:
+	var key := str(line_value)
+	if not group_map.has(key):
+		group_map[key] = {
+			"line": line_value,
+			"along_x": along_x,
+			"intervals": []
+		}
+	var group := group_map[key] as Dictionary
+	var intervals := group["intervals"] as Array
+	intervals.append({
+		"start": minf(interval_start, interval_end),
+		"end": maxf(interval_start, interval_end)
+	})
+	group["intervals"] = intervals
+	group_map[key] = group
+
+func _collect_gaps_from_groups(group_map: Dictionary, output: Array[Dictionary]) -> void:
+	for key in group_map.keys():
+		var group := group_map[key] as Dictionary
+		var intervals := (group["intervals"] as Array).duplicate()
+		if intervals.size() < 2:
+			continue
+
+		intervals.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+			return float(a["start"]) < float(b["start"])
+		)
+
+		var merged: Array[Dictionary] = []
+		for interval in intervals:
+			var start := float(interval["start"])
+			var end := float(interval["end"])
+			if merged.is_empty():
+				merged.append({"start": start, "end": end})
+				continue
+			var last := merged[merged.size() - 1]
+			if start <= float(last["end"]) + 0.06:
+				last["end"] = maxf(float(last["end"]), end)
+				merged[merged.size() - 1] = last
+			else:
+				merged.append({"start": start, "end": end})
+
+		if merged.size() < 2:
+			continue
+
+		var along_x := bool(group["along_x"])
+		var line := float(group["line"])
+		for index in merged.size() - 1:
+			var gap_start := float(merged[index]["end"])
+			var gap_end := float(merged[index + 1]["start"])
+			var gap_width := gap_end - gap_start
+			if gap_width < 0.28:
+				continue
+
+			var passable := gap_width >= 1.35
+			var center := (gap_start + gap_end) * 0.5
+			var marker_position := Vector3(center, 0.05, line) if along_x else Vector3(line, 0.05, center)
+			output.append({
+				"position": marker_position,
+				"width": gap_width,
+				"passable": passable,
+				"along_x": along_x
+			})
+
+func _create_gap_hint_marker(
+	parent: Node3D,
+	world_position: Vector3,
+	gap_width: float,
+	passable: bool,
+	along_x: bool,
+	passable_material: Material,
+	blocked_material: Material
+) -> void:
+	var marker := Node3D.new()
+	marker.position = world_position
+	parent.add_child(marker)
+
+	var material := passable_material if passable else blocked_material
+	var strip_len := clampf(gap_width * 0.65, 0.7, 2.6)
+	var strip_size := Vector3(strip_len, 0.04, 0.2) if along_x else Vector3(0.2, 0.04, strip_len)
+	_add_prop_box(marker, "Strip", Vector3(0.0, 0.02, 0.0), strip_size, material)
+
+	var half_span := clampf(gap_width * 0.42, 0.35, 1.45)
+	if along_x:
+		_add_prop_box(marker, "PostL", Vector3(-half_span, 0.45, 0.0), Vector3(0.1, 0.9, 0.1), material)
+		_add_prop_box(marker, "PostR", Vector3(half_span, 0.45, 0.0), Vector3(0.1, 0.9, 0.1), material)
+	else:
+		_add_prop_box(marker, "PostA", Vector3(0.0, 0.45, -half_span), Vector3(0.1, 0.9, 0.1), material)
+		_add_prop_box(marker, "PostB", Vector3(0.0, 0.45, half_span), Vector3(0.1, 0.9, 0.1), material)
+
+	var label := Label3D.new()
+	label.text = "通行可" if passable else "通行不可"
+	label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	label.position = Vector3(0.0, 1.06, 0.0)
+	label.modulate = Color(0.45, 0.95, 1.0, 1.0) if passable else Color(1.0, 0.46, 0.46, 1.0)
+	marker.add_child(label)
+
+func _rebuild_space_floor_and_ceiling_from_geometry(parent: Node3D, asset_path: String) -> void:
+	if map_root == null:
+		return
+
+	var floor_body := map_root.get_node_or_null("MapGeometry/Floor") as Node3D
+	var ceiling_body := map_root.get_node_or_null("MapGeometry/Ceiling") as Node3D
+	if floor_body == null and ceiling_body == null:
+		return
+
+	var tile_span := 8.0
+	if floor_body != null:
+		_tile_asset_on_box_surface(parent, floor_body, asset_path, tile_span, 0.02, true)
+	if ceiling_body != null:
+		_tile_asset_on_box_surface(parent, ceiling_body, asset_path, tile_span, 0.02, false)
+
+func _tile_asset_on_box_surface(
+	parent: Node3D,
+	box_body: Node3D,
+	asset_path: String,
+	tile_span: float,
+	y_offset: float,
+	place_on_top: bool
+) -> void:
+	var size := box_body.scale.abs()
+	var half_x := size.x * 0.5
+	var half_z := size.z * 0.5
+	var half_y := size.y * 0.5
+	var tile_height := 0.18
+	var surface_y := box_body.global_position.y + (half_y if place_on_top else -half_y)
+	var center_y := surface_y + (tile_height * 0.5 if place_on_top else -tile_height * 0.5)
+	center_y += y_offset if place_on_top else -y_offset
+
+	var x := -half_x + tile_span * 0.5
+	while x <= half_x:
+		var z := -half_z + tile_span * 0.5
+		while z <= half_z:
+			var world_pos := box_body.global_position + Vector3(x, center_y - box_body.global_position.y, z)
+			var target_size := Vector3(tile_span, tile_height, tile_span)
+			_spawn_asset_fitted(parent, asset_path, world_pos, target_size, 0.0)
+			z += tile_span
+		x += tile_span
+
+func _rebuild_space_walls_from_geometry(parent: Node3D, asset_path: String) -> void:
+	if map_root == null:
+		return
+
+	var wall_roots: Array[Node] = []
+	var outer_root := map_root.get_node_or_null("MapGeometry/OuterWalls")
+	var inner_root := map_root.get_node_or_null("MapGeometry/InnerWalls")
+	if outer_root != null:
+		wall_roots.append(outer_root)
+	if inner_root != null:
+		wall_roots.append(inner_root)
+
+	for wall_root in wall_roots:
+		for child in wall_root.get_children():
+			var wall_body := child as Node3D
+			if wall_body == null:
+				continue
+			_spawn_wall_assets_for_box(parent, wall_body, asset_path)
+
+func _spawn_wall_assets_for_box(parent: Node3D, wall_body: Node3D, asset_path: String) -> void:
+	var size := wall_body.scale.abs()
+	var length_is_x := size.x >= size.z
+	var thickness := size.z if length_is_x else size.x
+	var full_length := size.x if length_is_x else size.z
+	var chunk_length := 7.5
+	var axis_yaw := _wall_yaw_for_axis(asset_path, length_is_x)
+
+	var chunk_count := maxi(1, int(ceil(full_length / chunk_length)))
+	for chunk_index in chunk_count:
+		var t := (float(chunk_index) + 0.5) / float(chunk_count)
+		var local_offset := -full_length * 0.5 + t * full_length
+		var center := wall_body.global_position
+		if length_is_x:
+			center.x += local_offset
+		else:
+			center.z += local_offset
+
+		var segment_length := full_length / float(chunk_count)
+		var target_size := Vector3(segment_length, size.y, thickness) if length_is_x else Vector3(thickness, size.y, segment_length)
+		_spawn_asset_fitted(parent, asset_path, center, target_size, axis_yaw)
+
+func _wall_yaw_for_axis(asset_path: String, length_is_x: bool) -> float:
+	var base_size := _get_asset_base_size(asset_path)
+	var long_axis_is_x := base_size.x >= base_size.z
+	if length_is_x:
+		return 0.0 if long_axis_is_x else 90.0
+	return 90.0 if long_axis_is_x else 0.0
+
+func _spawn_asset_fitted(
+	parent: Node3D,
+	asset_path: String,
+	world_position: Vector3,
+	target_size: Vector3,
+	yaw_degrees: float
+) -> Node3D:
+	if not ResourceLoader.exists(asset_path):
+		return null
+
+	var packed_scene := load(asset_path) as PackedScene
+	if packed_scene == null:
+		return null
+
+	var instance_node := packed_scene.instantiate()
+	var instance_3d := instance_node as Node3D
+	if instance_3d == null:
+		instance_node.free()
+		return null
+
+	parent.add_child(instance_3d)
+	var base_size := _get_asset_base_size(asset_path)
+	var yaw_is_quarter_turn := absf(fposmod(yaw_degrees, 180.0) - 90.0) <= 0.01
+	var base_x := base_size.z if yaw_is_quarter_turn else base_size.x
+	var base_z := base_size.x if yaw_is_quarter_turn else base_size.z
+	var base_y := base_size.y
+
+	instance_3d.scale = Vector3(
+		maxf(0.02, target_size.x / maxf(0.01, base_x)),
+		maxf(0.02, target_size.y / maxf(0.01, base_y)),
+		maxf(0.02, target_size.z / maxf(0.01, base_z))
+	)
+	var local_center := _get_asset_base_center(asset_path)
+	var scaled_center := Vector3(
+		local_center.x * instance_3d.scale.x,
+		local_center.y * instance_3d.scale.y,
+		local_center.z * instance_3d.scale.z
+	)
+	var rotated_center := scaled_center.rotated(Vector3.UP, deg_to_rad(yaw_degrees))
+	instance_3d.global_position = world_position - rotated_center
+	instance_3d.global_rotation = Vector3(0.0, deg_to_rad(yaw_degrees), 0.0)
+	_disable_collisions_recursive(instance_3d)
+	return instance_3d
+
+func _get_asset_base_size(asset_path: String) -> Vector3:
+	var info := _get_asset_base_info(asset_path)
+	var size_value: Variant = info.get("size", Vector3.ONE)
+	return size_value as Vector3
+
+func _get_asset_base_center(asset_path: String) -> Vector3:
+	var info := _get_asset_base_info(asset_path)
+	var center_value: Variant = info.get("center", Vector3.ZERO)
+	return center_value as Vector3
+
+func _get_asset_base_info(asset_path: String) -> Dictionary:
+	if asset_base_info_cache.has(asset_path):
+		return asset_base_info_cache[asset_path] as Dictionary
+
+	if not ResourceLoader.exists(asset_path):
+		return {"size": Vector3.ONE, "center": Vector3.ZERO, "min": Vector3.ZERO}
+	var packed_scene := load(asset_path) as PackedScene
+	if packed_scene == null:
+		return {"size": Vector3.ONE, "center": Vector3.ZERO, "min": Vector3.ZERO}
+	var instance := packed_scene.instantiate() as Node3D
+	if instance == null:
+		return {"size": Vector3.ONE, "center": Vector3.ZERO, "min": Vector3.ZERO}
+
+	var bounds := {
+		"found": false,
+		"min": Vector3(INF, INF, INF),
+		"max": Vector3(-INF, -INF, -INF)
+	}
+	_accumulate_mesh_bounds(instance, Transform3D.IDENTITY, bounds)
+	var size := Vector3.ONE
+	var center := Vector3.ZERO
+	var min_point := Vector3.ZERO
+	if bool(bounds["found"]):
+		size = (bounds["max"] as Vector3) - (bounds["min"] as Vector3)
+		size.x = maxf(size.x, 0.01)
+		size.y = maxf(size.y, 0.01)
+		size.z = maxf(size.z, 0.01)
+		center = ((bounds["min"] as Vector3) + (bounds["max"] as Vector3)) * 0.5
+		min_point = bounds["min"] as Vector3
+	instance.free()
+	var info := {"size": size, "center": center, "min": min_point}
+	asset_base_info_cache[asset_path] = info
+	return info
+
+func _accumulate_mesh_bounds(node: Node3D, parent_transform: Transform3D, bounds: Dictionary) -> void:
+	var world_transform := parent_transform * node.transform
+
+	if node is MeshInstance3D:
+		var mesh_instance := node as MeshInstance3D
+		if mesh_instance.mesh != null:
+			var local_aabb := mesh_instance.get_aabb()
+			var corners := [
+				local_aabb.position,
+				local_aabb.position + Vector3(local_aabb.size.x, 0, 0),
+				local_aabb.position + Vector3(0, local_aabb.size.y, 0),
+				local_aabb.position + Vector3(0, 0, local_aabb.size.z),
+				local_aabb.position + Vector3(local_aabb.size.x, local_aabb.size.y, 0),
+				local_aabb.position + Vector3(local_aabb.size.x, 0, local_aabb.size.z),
+				local_aabb.position + Vector3(0, local_aabb.size.y, local_aabb.size.z),
+				local_aabb.position + local_aabb.size
+			]
+			for corner in corners:
+				var world_corner: Vector3 = world_transform * corner
+				if not bool(bounds["found"]):
+					bounds["found"] = true
+					bounds["min"] = world_corner
+					bounds["max"] = world_corner
+				else:
+					var min_v := bounds["min"] as Vector3
+					var max_v := bounds["max"] as Vector3
+					min_v.x = minf(min_v.x, world_corner.x)
+					min_v.y = minf(min_v.y, world_corner.y)
+					min_v.z = minf(min_v.z, world_corner.z)
+					max_v.x = maxf(max_v.x, world_corner.x)
+					max_v.y = maxf(max_v.y, world_corner.y)
+					max_v.z = maxf(max_v.z, world_corner.z)
+					bounds["min"] = min_v
+					bounds["max"] = max_v
+
+	for child in node.get_children():
+		if child is Node3D:
+			_accumulate_mesh_bounds(child as Node3D, world_transform, bounds)
+
+func _spawn_asset_instance(
+	parent: Node3D,
+	asset_path: String,
+	world_position: Vector3,
+	yaw_degrees: float,
+	uniform_scale: float
+) -> Node3D:
+	if not ResourceLoader.exists(asset_path):
+		return null
+
+	var packed_scene := load(asset_path) as PackedScene
+	if packed_scene == null:
+		return null
+
+	var instance_node := packed_scene.instantiate()
+	var instance_3d := instance_node as Node3D
+	if instance_3d == null:
+		instance_node.free()
+		return null
+
+	parent.add_child(instance_3d)
+	instance_3d.global_position = world_position
+	instance_3d.global_rotation = Vector3(0.0, deg_to_rad(yaw_degrees), 0.0)
+	instance_3d.scale = Vector3.ONE * uniform_scale
+	_disable_collisions_recursive(instance_3d)
+	return instance_3d
+
+func _spawn_asset_grounded_instance(
+	parent: Node3D,
+	asset_path: String,
+	ground_position: Vector3,
+	yaw_degrees: float,
+	uniform_scale: float
+) -> Node3D:
+	var instance := _spawn_asset_instance(parent, asset_path, ground_position, yaw_degrees, uniform_scale)
+	if instance == null:
+		return null
+	var info := _get_asset_base_info(asset_path)
+	var min_local: Vector3 = info.get("min", Vector3.ZERO)
+	var world_bottom := min_local.y * uniform_scale
+	instance.global_position.y = ground_position.y - world_bottom
+	return instance
+
+func _disable_collisions_recursive(node: Node) -> void:
+	if node is CollisionObject3D:
+		var collision_object := node as CollisionObject3D
+		collision_object.collision_layer = 0
+		collision_object.collision_mask = 0
+	if node is CollisionShape3D:
+		var collision_shape := node as CollisionShape3D
+		collision_shape.disabled = true
+	for child in node.get_children():
+		_disable_collisions_recursive(child)
 
 func _make_school_material(
 	albedo: Color,
@@ -721,6 +1478,574 @@ func _spawn_enemy() -> void:
 	map_root.add_child(patrol_enemy)
 	patrol_enemy.setup(player, patrol_points)
 	patrol_enemy.caught_player.connect(_on_player_caught)
+	_move_enemy_spawn_to_exit_if_needed()
+
+func _move_enemy_spawn_to_exit_if_needed() -> void:
+	if not current_layout_random:
+		return
+	if patrol_enemy == null or terminal_point == null:
+		return
+	if patrol_enemy.has_method("warp_to_nearest_patrol"):
+		patrol_enemy.call("warp_to_nearest_patrol", terminal_point.global_position)
+
+func _apply_selected_difficulty_to_session() -> void:
+	var settings := _selected_difficulty_settings()
+	lure_charges = max(1, MAX_LURE_CHARGES + int(settings.get("lure_bonus", 0)))
+	if patrol_enemy == null:
+		return
+
+	var speed_mult := float(settings.get("enemy_speed_mult", 1.0))
+	var detection_mult := float(settings.get("enemy_detection_mult", 1.0))
+	var learning_mult := float(settings.get("enemy_learning_mult", 1.0))
+
+	patrol_enemy.patrol_speed *= speed_mult
+	patrol_enemy.patrol_speed_max *= speed_mult
+	patrol_enemy.search_speed *= speed_mult
+	patrol_enemy.search_speed_max *= speed_mult
+	patrol_enemy.chase_speed *= speed_mult
+	patrol_enemy.chase_speed_max *= speed_mult
+	patrol_enemy.detection_range *= detection_mult
+	patrol_enemy.detection_range_max *= detection_mult
+	patrol_enemy.sound_hearing_range *= detection_mult
+	patrol_enemy.learning_gain_seen_per_second *= learning_mult
+	patrol_enemy.learning_gain_route_repeat *= learning_mult
+	patrol_enemy.learning_gain_letter_pickup *= learning_mult
+	patrol_enemy.learning_gain_catch *= learning_mult
+	_cache_enemy_runtime_base_stats()
+	_refresh_enemy_runtime_modifiers()
+
+func _clear_power_fuses() -> void:
+	if power_fuse_root != null and is_instance_valid(power_fuse_root):
+		power_fuse_root.free()
+	power_fuse_root = null
+	power_fuse_nodes.clear()
+	power_fuse_indicator_meshes.clear()
+	power_fuse_indicator_lights.clear()
+	power_fuse_active.clear()
+
+func _setup_power_fuses() -> void:
+	_clear_power_fuses()
+	if map_root == null:
+		return
+
+	power_fuse_root = Node3D.new()
+	power_fuse_root.name = "PowerFuseSpots"
+	map_root.add_child(power_fuse_root)
+
+	var candidate_points: Array[Vector3] = []
+	for marker in code_spot_markers:
+		candidate_points.append(marker.global_position)
+	for marker in lure_spot_markers:
+		candidate_points.append(marker.global_position)
+	for marker in locker_hide_points:
+		candidate_points.append(marker.global_position)
+	for marker in enemy_patrol_markers:
+		candidate_points.append(marker.global_position)
+
+	var scored_points: Array[Dictionary] = []
+	var start_position := start_spawn.global_position if start_spawn != null else Vector3.ZERO
+	var terminal_position := terminal_point.global_position if terminal_point != null else Vector3.ZERO
+	for point in candidate_points:
+		var score := point.distance_to(start_position) * 0.55 + point.distance_to(terminal_position) * 0.85 + randf() * 3.0
+		scored_points.append({"point": point, "score": score})
+
+	scored_points.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+		return float(a["score"]) > float(b["score"])
+	)
+
+	var selected_points: Array[Vector3] = []
+	for entry in scored_points:
+		if selected_points.size() >= POWER_FUSE_REQUIRED:
+			break
+		var point: Vector3 = entry["point"]
+		var too_close := false
+		for selected in selected_points:
+			if selected.distance_to(point) < 5.0:
+				too_close = true
+				break
+		if not too_close:
+			selected_points.append(point)
+
+	for entry in scored_points:
+		if selected_points.size() >= POWER_FUSE_REQUIRED:
+			break
+		var point: Vector3 = entry["point"]
+		if not selected_points.has(point):
+			selected_points.append(point)
+
+	for index in selected_points.size():
+		_create_power_fuse(index, selected_points[index])
+
+func _create_power_fuse(index: int, world_position: Vector3) -> void:
+	if power_fuse_root == null:
+		return
+
+	var fuse_node := Node3D.new()
+	fuse_node.name = "PowerFuse%02d" % index
+	fuse_node.global_position = world_position + Vector3(0.0, 0.02, 0.0)
+	power_fuse_root.add_child(fuse_node)
+
+	var box_material := _make_school_material(Color(0.24, 0.24, 0.22, 1.0), 0.9, 0.12)
+	var panel_material := _make_school_material(Color(0.08, 0.1, 0.12, 1.0), 0.7)
+	var inactive_material := _make_school_material(Color(0.5, 0.12, 0.12, 1.0), 0.35, 0.0, Color(0.6, 0.12, 0.12, 1.0), 1.1)
+
+	_add_prop_box(fuse_node, "Cabinet", Vector3(0.0, 0.9, 0.0), Vector3(0.9, 1.8, 0.55), box_material)
+	_add_prop_box(fuse_node, "Panel", Vector3(0.0, 1.02, 0.29), Vector3(0.65, 1.25, 0.05), panel_material)
+	var indicator_mesh := _add_prop_box(fuse_node, "Indicator", Vector3(0.0, 1.62, 0.33), Vector3(0.16, 0.16, 0.04), inactive_material)
+	var label := Label3D.new()
+	label.name = "FuseLabel"
+	label.text = "ブレーカー %d" % (index + 1)
+	label.position = Vector3(0.0, 2.05, 0.02)
+	label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	fuse_node.add_child(label)
+
+	var indicator_light := OmniLight3D.new()
+	indicator_light.name = "IndicatorLight"
+	indicator_light.position = Vector3(0.0, 1.62, 0.52)
+	indicator_light.light_color = Color(1.0, 0.23, 0.2, 1.0)
+	indicator_light.light_energy = 1.7
+	indicator_light.omni_range = 3.1
+	fuse_node.add_child(indicator_light)
+
+	power_fuse_nodes.append(fuse_node)
+	power_fuse_indicator_meshes.append(indicator_mesh)
+	power_fuse_indicator_lights.append(indicator_light)
+	power_fuse_active.append(false)
+
+func _power_fuse_active_count() -> int:
+	var count := 0
+	for active in power_fuse_active:
+		if active:
+			count += 1
+	return count
+
+func _is_power_restored() -> bool:
+	if power_fuse_nodes.is_empty():
+		return true
+	return _power_fuse_active_count() >= min(POWER_FUSE_REQUIRED, power_fuse_nodes.size())
+
+func _get_nearby_power_fuse_index() -> int:
+	if power_fuse_nodes.is_empty():
+		return -1
+	var nearest_index := -1
+	var nearest_distance := POWER_FUSE_INTERACT_DISTANCE
+	for index in power_fuse_nodes.size():
+		if power_fuse_active[index]:
+			continue
+		var fuse_node := power_fuse_nodes[index]
+		if not is_instance_valid(fuse_node):
+			continue
+		var distance := player.global_position.distance_to(fuse_node.global_position)
+		if distance <= nearest_distance:
+			nearest_distance = distance
+			nearest_index = index
+	return nearest_index
+
+func _activate_power_fuse(index: int) -> void:
+	if index < 0 or index >= power_fuse_active.size():
+		return
+	if power_fuse_active[index]:
+		return
+
+	power_fuse_active[index] = true
+
+	if index < power_fuse_indicator_meshes.size():
+		var indicator_mesh := power_fuse_indicator_meshes[index]
+		if is_instance_valid(indicator_mesh):
+			indicator_mesh.material_override = _make_school_material(
+				Color(0.18, 0.58, 0.22, 1.0),
+				0.3,
+				0.0,
+				Color(0.2, 0.8, 0.24, 1.0),
+				1.45
+			)
+
+	if index < power_fuse_indicator_lights.size():
+		var indicator_light := power_fuse_indicator_lights[index]
+		if is_instance_valid(indicator_light):
+			indicator_light.light_color = Color(0.2, 1.0, 0.34, 1.0)
+			indicator_light.light_energy = 2.4
+
+	var active_count := _power_fuse_active_count()
+	clear_label.text = "ブレーカー復旧 (%d/%d)。" % [active_count, POWER_FUSE_REQUIRED]
+
+	if patrol_enemy != null and patrol_enemy.has_method("investigate_sound"):
+		patrol_enemy.call("investigate_sound", power_fuse_nodes[index].global_position, 0.9)
+
+	if _is_power_restored():
+		clear_label.text = "施設電源が復旧。端末がオンラインになった。"
+
+func _clear_lighting_cache() -> void:
+	facility_lights.clear()
+	facility_light_base_visible.clear()
+	facility_light_base_energy.clear()
+	sun_base_energy = 0.35
+
+func _cache_lighting_state() -> void:
+	_clear_lighting_cache()
+	if map_root == null:
+		return
+	var light_root := map_root.get_node_or_null("FacilityLights")
+	if light_root != null:
+		for child in light_root.get_children():
+			var light := child as OmniLight3D
+			if light == null:
+				continue
+			facility_lights.append(light)
+			facility_light_base_visible.append(light.visible)
+			facility_light_base_energy.append(light.light_energy)
+
+	var sun := get_node_or_null("DirectionalLight3D") as DirectionalLight3D
+	if sun != null:
+		sun_base_energy = sun.light_energy
+
+func _setup_blackout_system() -> void:
+	blackout_active = false
+	blackout_timer = 0.0
+	blackout_count = 0
+	_cache_lighting_state()
+	_schedule_next_blackout()
+	_set_blackout_active(false)
+
+func _setup_security_sweep_system() -> void:
+	security_sweep_active = false
+	security_sweep_timer = 0.0
+	security_sweep_count = 0
+	_schedule_next_security_sweep()
+	_set_security_sweep_active(false)
+
+func _setup_shutter_system() -> void:
+	shutter_active = false
+	shutter_timer = 0.0
+	shutter_count = 0
+	shutter_candidate_points = _build_shutter_candidate_points()
+	_schedule_next_shutter()
+	_set_shutter_active(false)
+
+func _schedule_next_blackout() -> void:
+	var min_interval := 55.0
+	var max_interval := 80.0
+	if selected_difficulty == "CASUAL":
+		min_interval = 72.0
+		max_interval = 98.0
+	elif selected_difficulty == "HARD":
+		min_interval = 40.0
+		max_interval = 64.0
+	blackout_next_timer = randf_range(min_interval, max_interval)
+
+func _update_blackout_event(delta: float) -> void:
+	if game_cleared or escape_sequence_running:
+		return
+	if not _is_power_restored():
+		return
+
+	if blackout_active:
+		blackout_timer = maxf(0.0, blackout_timer - delta)
+		if blackout_timer <= 0.0:
+			_set_blackout_active(false)
+			clear_label.text = "停電が復旧した。"
+			_schedule_next_blackout()
+		return
+
+	if code_entry_open:
+		return
+
+	blackout_next_timer -= delta
+	if blackout_next_timer > 0.0:
+		return
+
+	blackout_count += 1
+	_set_blackout_active(true)
+	var duration_mult := 1.0
+	if selected_difficulty == "CASUAL":
+		duration_mult = 0.85
+	elif selected_difficulty == "HARD":
+		duration_mult = 1.2
+	blackout_timer = randf_range(BLACKOUT_DURATION_MIN, BLACKOUT_DURATION_MAX) * duration_mult
+	clear_label.text = "停電発生。敵の探索圧が上昇。"
+
+func _schedule_next_security_sweep() -> void:
+	var min_interval := 68.0
+	var max_interval := 102.0
+	if selected_difficulty == "CASUAL":
+		min_interval = 82.0
+		max_interval = 118.0
+	elif selected_difficulty == "HARD":
+		min_interval = 48.0
+		max_interval = 82.0
+	security_sweep_next_timer = randf_range(min_interval, max_interval)
+
+func _update_security_sweep_event(delta: float) -> void:
+	if game_cleared or escape_sequence_running:
+		return
+	if not _is_power_restored():
+		return
+
+	if security_sweep_active:
+		security_sweep_timer = maxf(0.0, security_sweep_timer - delta)
+		if security_sweep_timer <= 0.0:
+			_set_security_sweep_active(false)
+			clear_label.text = "警備巡回が終了。"
+			_schedule_next_security_sweep()
+		return
+
+	if code_entry_open:
+		return
+
+	security_sweep_next_timer -= delta
+	if security_sweep_next_timer > 0.0:
+		return
+
+	security_sweep_count += 1
+	_set_security_sweep_active(true)
+	var duration_mult := 1.0
+	if selected_difficulty == "CASUAL":
+		duration_mult = 0.85
+	elif selected_difficulty == "HARD":
+		duration_mult = 1.18
+	security_sweep_timer = randf_range(SECURITY_SWEEP_DURATION_MIN, SECURITY_SWEEP_DURATION_MAX) * duration_mult
+	clear_label.text = "警備巡回中。敵の圧力上昇。"
+	if patrol_enemy != null and patrol_enemy.has_method("investigate_sound"):
+		patrol_enemy.call("investigate_sound", player.global_position, 0.8)
+
+func _build_shutter_candidate_points() -> Array[Dictionary]:
+	var result: Array[Dictionary] = []
+	if enemy_patrol_markers.size() < 2:
+		return result
+
+	for index in enemy_patrol_markers.size() - 1:
+		var from_marker := enemy_patrol_markers[index]
+		var to_marker := enemy_patrol_markers[index + 1]
+		if from_marker == null or to_marker == null:
+			continue
+		var from_pos := from_marker.global_position
+		var to_pos := to_marker.global_position
+		var segment := to_pos - from_pos
+		segment.y = 0.0
+		var segment_len := segment.length()
+		if segment_len < 2.3 or segment_len > 9.8:
+			continue
+
+		var axis := "x" if absf(segment.x) >= absf(segment.z) else "z"
+		var mid := (from_pos + to_pos) * 0.5
+		mid.y = 0.01
+
+		var too_close := false
+		for entry in result:
+			var existing_mid: Vector3 = entry["position"]
+			if existing_mid.distance_to(mid) < 3.8:
+				too_close = true
+				break
+		if too_close:
+			continue
+
+		result.append({"position": mid, "axis": axis})
+
+	return result
+
+func _schedule_next_shutter() -> void:
+	var min_interval := 62.0
+	var max_interval := 98.0
+	if selected_difficulty == "CASUAL":
+		min_interval = 78.0
+		max_interval = 118.0
+	elif selected_difficulty == "HARD":
+		min_interval = 46.0
+		max_interval = 78.0
+	shutter_next_timer = randf_range(min_interval, max_interval)
+
+func _update_shutter_event(delta: float) -> void:
+	if game_cleared or escape_sequence_running:
+		return
+	if not _is_power_restored():
+		return
+	if shutter_candidate_points.is_empty():
+		return
+
+	if shutter_active:
+		shutter_timer = maxf(0.0, shutter_timer - delta)
+		if shutter_timer <= 0.0:
+			_set_shutter_active(false)
+			clear_label.text = "シャッターが開いた。"
+			_schedule_next_shutter()
+		return
+
+	if code_entry_open:
+		return
+
+	shutter_next_timer -= delta
+	if shutter_next_timer > 0.0:
+		return
+
+	var candidate := _pick_shutter_candidate()
+	if candidate.is_empty():
+		_schedule_next_shutter()
+		return
+
+	_create_shutter_barrier(candidate)
+	shutter_count += 1
+	shutter_timer = randf_range(SHUTTER_DURATION_MIN, SHUTTER_DURATION_MAX)
+	if selected_difficulty == "CASUAL":
+		shutter_timer *= 0.85
+	elif selected_difficulty == "HARD":
+		shutter_timer *= 1.15
+	_set_shutter_active(true)
+	clear_label.text = "非常シャッター作動。迂回しよう。"
+
+func _pick_shutter_candidate() -> Dictionary:
+	if shutter_candidate_points.is_empty():
+		return {}
+	var player_position := player.global_position
+	var candidates: Array[Dictionary] = []
+	for entry in shutter_candidate_points:
+		var pos: Vector3 = entry["position"]
+		if pos.distance_to(player_position) >= 4.0:
+			candidates.append(entry)
+	if candidates.is_empty():
+		return {}
+	return candidates[int(randi() % candidates.size())]
+
+func _create_shutter_barrier(candidate: Dictionary) -> void:
+	_clear_shutter_barrier()
+	if map_root == null:
+		return
+
+	var body := StaticBody3D.new()
+	body.name = "EventShutterBarrier"
+	body.collision_layer = 1
+	body.collision_mask = 0
+	var position: Vector3 = candidate["position"]
+	body.global_position = position + Vector3(0.0, 1.1, 0.0)
+	map_root.add_child(body)
+
+	var shape := CollisionShape3D.new()
+	var box_shape := BoxShape3D.new()
+	var axis := String(candidate["axis"])
+	if axis == "x":
+		box_shape.size = Vector3(0.5, 2.2, 4.8)
+	else:
+		box_shape.size = Vector3(4.8, 2.2, 0.5)
+	shape.shape = box_shape
+	body.add_child(shape)
+
+	var mesh := MeshInstance3D.new()
+	var box_mesh := BoxMesh.new()
+	box_mesh.size = box_shape.size
+	mesh.mesh = box_mesh
+	mesh.material_override = _make_school_material(Color(0.83, 0.22, 0.2, 1.0), 0.42, 0.08, Color(1.0, 0.2, 0.18, 1.0), 1.15)
+	body.add_child(mesh)
+
+	var label := Label3D.new()
+	label.name = "ShutterLabel"
+	label.text = "封鎖中"
+	label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	label.position = Vector3(0.0, 1.45, 0.0)
+	body.add_child(label)
+
+	shutter_barrier_body = body
+
+func _clear_shutter_barrier() -> void:
+	if shutter_barrier_body != null and is_instance_valid(shutter_barrier_body):
+		shutter_barrier_body.free()
+	shutter_barrier_body = null
+
+func _set_shutter_active(active: bool) -> void:
+	shutter_active = active
+	if not shutter_active:
+		_clear_shutter_barrier()
+
+func _set_blackout_active(active: bool) -> void:
+	blackout_active = active
+
+	for index in facility_lights.size():
+		var light := facility_lights[index]
+		if not is_instance_valid(light):
+			continue
+		if blackout_active:
+			light.visible = false
+			light.light_energy = 0.01
+		else:
+			light.visible = facility_light_base_visible[index]
+			light.light_energy = facility_light_base_energy[index]
+
+	var sun := get_node_or_null("DirectionalLight3D") as DirectionalLight3D
+	if sun != null:
+		if blackout_active:
+			sun.light_energy = sun_base_energy * 0.08
+		else:
+			sun.light_energy = sun_base_energy
+
+	_refresh_enemy_runtime_modifiers()
+
+func _set_security_sweep_active(active: bool) -> void:
+	security_sweep_active = active
+	_refresh_enemy_runtime_modifiers()
+
+func _cache_enemy_runtime_base_stats() -> void:
+	if patrol_enemy == null:
+		return
+	enemy_runtime_base_stats = {
+		"patrol_speed": patrol_enemy.patrol_speed,
+		"patrol_speed_max": patrol_enemy.patrol_speed_max,
+		"search_speed": patrol_enemy.search_speed,
+		"search_speed_max": patrol_enemy.search_speed_max,
+		"chase_speed": patrol_enemy.chase_speed,
+		"chase_speed_max": patrol_enemy.chase_speed_max,
+		"detection_range": patrol_enemy.detection_range,
+		"detection_range_max": patrol_enemy.detection_range_max
+	}
+
+func _apply_enemy_blackout_modifier(active: bool) -> void:
+	blackout_active = active
+	_refresh_enemy_runtime_modifiers()
+
+func _refresh_enemy_runtime_modifiers() -> void:
+	if patrol_enemy == null or enemy_runtime_base_stats.is_empty():
+		return
+
+	var speed_mult := 1.0
+	var detection_mult := 1.0
+	if blackout_active:
+		if selected_difficulty == "CASUAL":
+			speed_mult = 1.06
+			detection_mult = 1.08
+		elif selected_difficulty == "HARD":
+			speed_mult = 1.22
+			detection_mult = 1.25
+		else:
+			speed_mult = 1.13
+			detection_mult = 1.16
+
+	if security_sweep_active:
+		if selected_difficulty == "CASUAL":
+			speed_mult *= 1.08
+			detection_mult *= 1.08
+		elif selected_difficulty == "HARD":
+			speed_mult *= 1.2
+			detection_mult *= 1.22
+		else:
+			speed_mult *= 1.13
+			detection_mult *= 1.14
+
+	if shutter_active:
+		if selected_difficulty == "CASUAL":
+			speed_mult *= 1.04
+			detection_mult *= 1.04
+		elif selected_difficulty == "HARD":
+			speed_mult *= 1.1
+			detection_mult *= 1.11
+		else:
+			speed_mult *= 1.07
+			detection_mult *= 1.08
+
+	patrol_enemy.patrol_speed = float(enemy_runtime_base_stats["patrol_speed"]) * speed_mult
+	patrol_enemy.patrol_speed_max = float(enemy_runtime_base_stats["patrol_speed_max"]) * speed_mult
+	patrol_enemy.search_speed = float(enemy_runtime_base_stats["search_speed"]) * speed_mult
+	patrol_enemy.search_speed_max = float(enemy_runtime_base_stats["search_speed_max"]) * speed_mult
+	patrol_enemy.chase_speed = float(enemy_runtime_base_stats["chase_speed"]) * speed_mult
+	patrol_enemy.chase_speed_max = float(enemy_runtime_base_stats["chase_speed_max"]) * speed_mult
+	patrol_enemy.detection_range = float(enemy_runtime_base_stats["detection_range"]) * detection_mult
+	patrol_enemy.detection_range_max = float(enemy_runtime_base_stats["detection_range_max"]) * detection_mult
 
 func _collect_pickup(pickup: CodeLetterPickup) -> void:
 	if not is_instance_valid(pickup):
@@ -757,21 +2082,47 @@ func _update_status_text() -> void:
 	var letters_text := "- - -"
 	if collected_letters.size() > 0:
 		letters_text = " ".join(collected_letters)
-	var terminal_state := "UNLOCKED" if terminal_unlocked else "LOCKED"
-	var stealth_state := "HIDDEN" if is_player_hidden else "EXPOSED"
+	var terminal_state := "解除済み" if terminal_unlocked else "ロック中"
+	var power_state := "%d/%d" % [_power_fuse_active_count(), POWER_FUSE_REQUIRED]
+	var lockout_state := "-"
+	if terminal_lockout_timer > 0.0:
+		lockout_state = _format_run_time(terminal_lockout_timer)
+	var stealth_state := "潜伏中" if is_player_hidden else "露出中"
 	var threat_text := "-"
-	var seen_state := "SAFE"
+	var seen_state := "未発見"
 	var enemy_state := "-"
+	var event_tags: Array[String] = []
+	if blackout_active:
+		event_tags.append("停電")
+	if security_sweep_active:
+		event_tags.append("掃討")
+	if shutter_active:
+		event_tags.append("封鎖")
+	var event_state := "通常" if event_tags.is_empty() else "+".join(event_tags)
 	if patrol_enemy != null and patrol_enemy.has_method("get_learning_level"):
 		var level := float(patrol_enemy.call("get_learning_level"))
 		threat_text = "%d%%" % int(round(level * 100.0))
 	if patrol_enemy != null and patrol_enemy.has_method("is_target_visible"):
 		var is_seen := bool(patrol_enemy.call("is_target_visible"))
-		seen_state = "SEEN" if is_seen else "SAFE"
+		seen_state = "視認" if is_seen else "未発見"
 	if patrol_enemy != null and patrol_enemy.has_method("get_state_name"):
 		enemy_state = String(patrol_enemy.call("get_state_name"))
-	status_label.text = "Letters: %s (%d/3)  Terminal: %s  Lure: %d  Threat: %s  Enemy: %s  State: %s  Seen: %s" % [
-		letters_text, collected_letters.size(), terminal_state, lure_charges, threat_text, enemy_state, stealth_state, seen_state
+	status_label.text = "文字: %s (%d/3)  電源: %s  端末: %s  ロック: %s  誘導: %d  脅威: %s  敵: %s  状態: %s  視線: %s  事象: %s  時間: %s  捕獲: %d/%d  難易度: %s" % [
+		letters_text,
+		collected_letters.size(),
+		power_state,
+		terminal_state,
+		lockout_state,
+		lure_charges,
+		threat_text,
+		enemy_state,
+		stealth_state,
+		seen_state,
+		event_state,
+		_format_run_time(run_time_sec),
+		catch_count,
+		_catch_limit_for_difficulty(),
+		_difficulty_label(selected_difficulty)
 	]
 	_update_mobile_lure_button()
 
@@ -781,54 +2132,72 @@ func _update_prompt_text() -> void:
 
 	if game_cleared:
 		if escape_sequence_running:
-			prompt_label.text = "Escaping..."
+			prompt_label.text = "脱出中..."
 			return
 		prompt_label.text = ""
 		return
 
 	if is_player_hidden:
-		prompt_label.text = "Hidden. Look around. Press E to leave locker."
+		prompt_label.text = "ロッカー内。視点を動かせます。Eで出る。"
 		return
 
 	if code_entry_open:
-		prompt_label.text = "Type code and press Enter. Esc to cancel."
+		prompt_label.text = "コード入力してエンター。エスケープで閉じる。"
 		return
 
 	var locker_index := _get_nearby_locker_index()
 	if locker_index >= 0:
-		prompt_label.text = "Press E to hide in locker."
+		prompt_label.text = "Eでロッカーに隠れる。"
 		return
 
 	var nearby_lure := _get_nearby_lure_spot()
 	if nearby_lure != null and lure_charges > 0:
 		if lure_cooldown_timer > 0.0:
-			prompt_label.text = "Lure beacon cooling down..."
+			prompt_label.text = "誘導ビーコンはクールダウン中..."
 		else:
-			prompt_label.text = "Press Q to trigger lure beacon."
+			prompt_label.text = "Qで誘導ビーコンを作動。"
+		return
+
+	var nearby_fuse := _get_nearby_power_fuse_index()
+	if nearby_fuse >= 0:
+		prompt_label.text = "Eでブレーカーを復旧。"
 		return
 
 	var nearby_pickup := _get_nearby_pickup()
 	if nearby_pickup != null:
-		prompt_label.text = "Press E to collect letter."
+		prompt_label.text = "Eで文字を回収。"
 		return
 
 	if _is_player_near_terminal():
+		if not _is_power_restored():
+			prompt_label.text = "施設電源を復旧 (%d/%d)。" % [_power_fuse_active_count(), POWER_FUSE_REQUIRED]
+			return
+		if terminal_lockout_timer > 0.0:
+			prompt_label.text = "端末アラームロック: %s" % _format_run_time(terminal_lockout_timer)
+			return
 		if terminal_unlocked:
-			prompt_label.text = "Press E to escape."
+			prompt_label.text = "Eで脱出する。"
 		elif collected_letters.size() < 3:
-			prompt_label.text = "Find all 3 letters first."
+			prompt_label.text = "先に3文字を集める。"
 		else:
-			prompt_label.text = "Press E to use exit terminal."
+			prompt_label.text = "Eで出口端末を使う。"
 		return
 
 	prompt_label.text = ""
 
 func _open_terminal_panel() -> void:
+	if not _is_power_restored():
+		terminal_info_label.text = "端末オフライン。ブレーカーを復旧してください。"
+		return
+	if terminal_lockout_timer > 0.0:
+		terminal_info_label.text = "アラームロック中: %s" % _format_run_time(terminal_lockout_timer)
+		return
 	code_entry_open = true
 	terminal_panel.visible = true
 	_set_mobile_controls_visible(false)
-	terminal_info_label.text = "Enter the 3 collected letters (any order)."
+	terminal_info_label.text = "集めた3文字を入力してください（順不同）。"
 	code_edit.clear()
+	_refresh_terminal_entry_ui()
 	_set_player_controls(false)
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	code_edit.grab_focus()
@@ -836,6 +2205,7 @@ func _open_terminal_panel() -> void:
 func _close_terminal_panel() -> void:
 	code_entry_open = false
 	terminal_panel.visible = false
+	_refresh_terminal_entry_ui()
 	_set_mobile_controls_visible(game_started and mobile_controls_enabled and not game_cleared)
 	if not game_cleared:
 		_set_player_controls(true)
@@ -846,6 +2216,10 @@ func _close_terminal_panel() -> void:
 
 func _on_player_caught() -> void:
 	if game_cleared:
+		return
+	catch_count += 1
+	if catch_count >= _catch_limit_for_difficulty():
+		_trigger_game_over("巡回者に追い詰められた。")
 		return
 
 	if is_player_hidden:
@@ -859,15 +2233,66 @@ func _on_player_caught() -> void:
 
 	var lost_letter := _drop_one_collected_letter()
 	if lost_letter == "":
-		clear_label.text = "Caught by patrol. Returned to start."
+		clear_label.text = "巡回者に捕まった。スタート地点へ戻された。"
 	else:
-		clear_label.text = "Caught by patrol. Lost letter: %s" % lost_letter
+		clear_label.text = "巡回者に捕まった。失った文字: %s" % lost_letter
 
 	if player.has_method("reset_to"):
 		player.call("reset_to", start_spawn.global_position, 180.0)
 	else:
 		player.global_position = start_spawn.global_position
 		player.velocity = Vector3.ZERO
+
+	_move_enemy_spawn_to_exit_if_needed()
+
+func _catch_limit_for_difficulty() -> int:
+	var settings := _selected_difficulty_settings()
+	return maxi(1, int(settings.get("catches_limit", 5)))
+
+func _build_game_over_result_text(reason: String) -> String:
+	return "理由: %s\n時間: %s\n捕獲: %d / %d\n停電回数: %d\n掃討回数: %d\n封鎖回数: %d\n難易度: %s" % [
+		reason,
+		_format_run_time(run_time_sec),
+		catch_count,
+		_catch_limit_for_difficulty(),
+		blackout_count,
+		security_sweep_count,
+		shutter_count,
+		_difficulty_label(selected_difficulty)
+	]
+
+func _show_result_panel(title: String, stats_text: String, allow_retry: bool) -> void:
+	prompt_label.text = ""
+	if clear_panel == null:
+		return
+	clear_title_label.text = title
+	if clear_stats_label != null:
+		clear_stats_label.text = stats_text
+	if retry_run_button != null:
+		retry_run_button.visible = allow_retry
+	clear_panel.visible = true
+
+func _trigger_game_over(reason: String) -> void:
+	if game_cleared:
+		return
+	game_cleared = true
+	escape_sequence_running = false
+	code_entry_open = false
+	is_player_hidden = false
+	hidden_locker_index = -1
+	terminal_panel.visible = false
+	_set_mobile_controls_visible(false)
+	_set_blackout_active(false)
+	_set_security_sweep_active(false)
+	_set_shutter_active(false)
+	_set_enemy_target_hidden(true)
+	if patrol_enemy != null and patrol_enemy.has_method("set_enemy_active"):
+		patrol_enemy.call("set_enemy_active", false)
+	_set_player_controls(false)
+	_set_player_movement_enabled(false)
+	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	clear_label.text = reason
+	_show_result_panel("ゲームオーバー", _build_game_over_result_text(reason), true)
 
 func _drop_one_collected_letter() -> String:
 	if collected_letters.is_empty():
@@ -894,7 +2319,10 @@ func _escape_game() -> void:
 	code_entry_open = false
 	is_player_hidden = false
 	hidden_locker_index = -1
-	clear_label.text = "Access granted. Opening exit gate..."
+	_set_blackout_active(false)
+	_set_security_sweep_active(false)
+	_set_shutter_active(false)
+	clear_label.text = "認証成功。出口ゲートを開放中..."
 	_set_enemy_target_hidden(true)
 	if patrol_enemy != null and patrol_enemy.has_method("set_enemy_active"):
 		patrol_enemy.call("set_enemy_active", false)
@@ -912,23 +2340,21 @@ func _play_escape_sequence() -> void:
 		door_tween.tween_property(exit_door, "global_position", exit_door_open_target.global_position, 0.9)
 		await door_tween.finished
 
-	clear_label.text = "Escape route clear. Moving out..."
+	clear_label.text = "脱出経路を確保。移動開始..."
 	if is_instance_valid(escape_walk_point):
 		var move_tween := create_tween()
 		move_tween.set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
 		move_tween.tween_property(player, "global_position", escape_walk_point.global_position, 1.4)
 		await move_tween.finished
 
-	clear_label.text = "You escaped the facility."
+	clear_label.text = "施設からの脱出に成功。"
 	if escape_fade_rect != null:
 		var fade_tween := create_tween()
 		fade_tween.tween_property(escape_fade_rect, "modulate:a", 1.0, 1.3)
 		await fade_tween.finished
-	clear_label.text = "Escaped. Prototype clear."
-	prompt_label.text = ""
-	if clear_panel != null:
-		clear_title_label.text = "GAME CLEAR"
-		clear_panel.visible = true
+	clear_label.text = "脱出完了。プロトタイプクリア。"
+	var result_text := _build_clear_result_text()
+	_show_result_panel("ゲームクリア", result_text, true)
 	escape_sequence_running = false
 
 func _build_ui() -> void:
@@ -972,7 +2398,7 @@ func _build_ui() -> void:
 	terminal_panel.add_child(panel_contents)
 
 	var title := Label.new()
-	title.text = "Exit Terminal"
+	title.text = "出口端末"
 	panel_contents.add_child(title)
 
 	terminal_info_label = Label.new()
@@ -982,7 +2408,39 @@ func _build_ui() -> void:
 	code_edit.max_length = 3
 	code_edit.placeholder_text = "ABC"
 	code_edit.text_submitted.connect(_on_code_submitted)
+	code_edit.text_changed.connect(_on_terminal_text_changed)
 	panel_contents.add_child(code_edit)
+
+	var keypad_row := HBoxContainer.new()
+	keypad_row.add_theme_constant_override("separation", 6)
+	panel_contents.add_child(keypad_row)
+
+	terminal_letter_buttons.clear()
+	for index in 3:
+		var letter_button := Button.new()
+		letter_button.text = "-"
+		letter_button.focus_mode = Control.FOCUS_NONE
+		letter_button.custom_minimum_size = Vector2(56, 0)
+		letter_button.pressed.connect(_on_terminal_letter_button_pressed.bind(index))
+		keypad_row.add_child(letter_button)
+		terminal_letter_buttons.append(letter_button)
+
+	var action_row := HBoxContainer.new()
+	action_row.add_theme_constant_override("separation", 8)
+	panel_contents.add_child(action_row)
+
+	terminal_backspace_button = Button.new()
+	terminal_backspace_button.text = "削除"
+	terminal_backspace_button.focus_mode = Control.FOCUS_NONE
+	terminal_backspace_button.pressed.connect(_on_terminal_backspace_pressed)
+	action_row.add_child(terminal_backspace_button)
+
+	terminal_submit_button = Button.new()
+	terminal_submit_button.text = "決定"
+	terminal_submit_button.focus_mode = Control.FOCUS_NONE
+	terminal_submit_button.pressed.connect(_on_terminal_submit_pressed)
+	action_row.add_child(terminal_submit_button)
+	_refresh_terminal_entry_ui()
 
 	_build_mode_panel()
 	_build_clear_panel()
@@ -1008,9 +2466,9 @@ func _build_mode_panel() -> void:
 	mode_panel.anchor_right = 0.5
 	mode_panel.anchor_bottom = 0.5
 	mode_panel.offset_left = -190
-	mode_panel.offset_top = -120
+	mode_panel.offset_top = -210
 	mode_panel.offset_right = 190
-	mode_panel.offset_bottom = 120
+	mode_panel.offset_bottom = 210
 	mode_panel.mouse_filter = Control.MOUSE_FILTER_STOP
 	ui_root.add_child(mode_panel)
 
@@ -1019,20 +2477,43 @@ func _build_mode_panel() -> void:
 	mode_panel.add_child(content)
 
 	var title := Label.new()
-	title.text = "Map Select"
+	title.text = "出撃設定"
 	content.add_child(title)
+
+	var difficulty_title := Label.new()
+	difficulty_title.text = "難易度"
+	content.add_child(difficulty_title)
+
+	difficulty_option = OptionButton.new()
+	for mode_name in DIFFICULTY_ORDER:
+		difficulty_option.add_item(_difficulty_label(mode_name))
+	difficulty_option.item_selected.connect(_on_difficulty_selected)
+	difficulty_option.selected = max(0, DIFFICULTY_ORDER.find(selected_difficulty))
+	content.add_child(difficulty_option)
+
+	var design_title := Label.new()
+	design_title.text = "デザイン"
+	content.add_child(design_title)
+
+	design_option = OptionButton.new()
+	for style_name in DESIGN_STYLE_ORDER:
+		design_option.add_item(_design_style_label(style_name))
+	design_option.item_selected.connect(_on_design_selected)
+	design_option.selected = max(0, DESIGN_STYLE_ORDER.find(selected_design_style))
+	content.add_child(design_option)
 
 	mode_info_label = Label.new()
 	mode_info_label.text = ""
+	mode_info_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	content.add_child(mode_info_label)
 
 	fixed_mode_button = Button.new()
-	fixed_mode_button.text = "Fixed Layout"
+	fixed_mode_button.text = "固定レイアウト"
 	fixed_mode_button.pressed.connect(_on_select_fixed_mode)
 	content.add_child(fixed_mode_button)
 
 	random_mode_button = Button.new()
-	random_mode_button.text = "Random Layout"
+	random_mode_button.text = "ランダムレイアウト"
 	random_mode_button.pressed.connect(_on_select_random_mode)
 	content.add_child(random_mode_button)
 
@@ -1043,10 +2524,10 @@ func _build_clear_panel() -> void:
 	clear_panel.anchor_top = 0.5
 	clear_panel.anchor_right = 0.5
 	clear_panel.anchor_bottom = 0.5
-	clear_panel.offset_left = -210
-	clear_panel.offset_top = -90
-	clear_panel.offset_right = 210
-	clear_panel.offset_bottom = 90
+	clear_panel.offset_left = -230
+	clear_panel.offset_top = -150
+	clear_panel.offset_right = 230
+	clear_panel.offset_bottom = 150
 	clear_panel.mouse_filter = Control.MOUSE_FILTER_STOP
 	ui_root.add_child(clear_panel)
 
@@ -1056,13 +2537,142 @@ func _build_clear_panel() -> void:
 
 	clear_title_label = Label.new()
 	clear_title_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	clear_title_label.text = "GAME CLEAR"
+	clear_title_label.text = "ゲームクリア"
 	content.add_child(clear_title_label)
 
+	clear_stats_label = Label.new()
+	clear_stats_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	clear_stats_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	clear_stats_label.text = ""
+	content.add_child(clear_stats_label)
+
+	retry_run_button = Button.new()
+	retry_run_button.text = "同条件で再挑戦"
+	retry_run_button.pressed.connect(_on_retry_run_pressed)
+	content.add_child(retry_run_button)
+
 	return_title_button = Button.new()
-	return_title_button.text = "Return To Title"
+	return_title_button.text = "タイトルに戻る"
 	return_title_button.pressed.connect(_on_return_to_title_pressed)
 	content.add_child(return_title_button)
+
+func _on_difficulty_selected(index: int) -> void:
+	if index < 0 or index >= DIFFICULTY_ORDER.size():
+		return
+	selected_difficulty = DIFFICULTY_ORDER[index]
+	_refresh_mode_info_text()
+
+func _on_design_selected(index: int) -> void:
+	if index < 0 or index >= DESIGN_STYLE_ORDER.size():
+		return
+	selected_design_style = DESIGN_STYLE_ORDER[index]
+	_refresh_mode_info_text()
+
+func _refresh_mode_info_text() -> void:
+	if mode_info_label == null:
+		return
+	var fixed_best := _best_time_text_for(selected_difficulty, false)
+	var random_best := _best_time_text_for(selected_difficulty, true)
+	mode_info_label.text = "目標: ブレーカー2個を復旧 -> 文字3個を回収 -> 端末解除。\n電源復旧後は 停電 / 掃討 / シャッター封鎖 が発生。コードを2回間違えると端末ロック。\nデザイン: %s\n捕獲上限: %d\nベスト(固定): %s  |  ベスト(ランダム): %s" % [
+		_design_style_label(selected_design_style),
+		_catch_limit_for_difficulty(),
+		fixed_best,
+		random_best
+	]
+
+func _difficulty_label(mode_name: String) -> String:
+	if DIFFICULTY_LABELS.has(mode_name):
+		return String(DIFFICULTY_LABELS[mode_name])
+	return mode_name
+
+func _design_style_label(style_name: String) -> String:
+	if DESIGN_STYLE_LABELS.has(style_name):
+		return String(DESIGN_STYLE_LABELS[style_name])
+	return style_name
+
+func _selected_difficulty_settings() -> Dictionary:
+	if DIFFICULTY_SETTINGS.has(selected_difficulty):
+		return DIFFICULTY_SETTINGS[selected_difficulty]
+	return DIFFICULTY_SETTINGS["NORMAL"]
+
+func _run_record_key(mode_name: String, random_layout: bool) -> String:
+	var layout_name := "random" if random_layout else "fixed"
+	return "%s_%s" % [mode_name, layout_name]
+
+func _best_time_for(mode_name: String, random_layout: bool) -> float:
+	var key := _run_record_key(mode_name, random_layout)
+	if not best_time_by_mode.has(key):
+		return -1.0
+	return float(best_time_by_mode[key])
+
+func _best_time_text_for(mode_name: String, random_layout: bool) -> String:
+	return _format_run_time(_best_time_for(mode_name, random_layout))
+
+func _load_run_records() -> void:
+	best_time_by_mode.clear()
+	var config := ConfigFile.new()
+	if config.load(RUN_RECORD_CONFIG_PATH) != OK:
+		return
+	var value: Variant = config.get_value("records", "best_time_by_mode", {})
+	if value is Dictionary:
+		best_time_by_mode = (value as Dictionary).duplicate(true)
+
+func _save_run_records() -> void:
+	var config := ConfigFile.new()
+	config.set_value("records", "best_time_by_mode", best_time_by_mode)
+	config.save(RUN_RECORD_CONFIG_PATH)
+
+func _format_run_time(seconds: float) -> String:
+	if seconds < 0.0:
+		return "--:--"
+	var total_seconds: int = maxi(0, int(round(seconds)))
+	var minutes: int = int(total_seconds / 60)
+	var remain_seconds: int = total_seconds % 60
+	return "%02d:%02d" % [minutes, remain_seconds]
+
+func _compute_run_rank() -> String:
+	var difficulty_scale := 1.0
+	if selected_difficulty == "CASUAL":
+		difficulty_scale = 0.92
+	elif selected_difficulty == "HARD":
+		difficulty_scale = 1.16
+
+	var effective_time := run_time_sec / difficulty_scale
+	var score := effective_time + float(catch_count) * 35.0 + float(blackout_count) * 6.0 + float(security_sweep_count) * 12.0 + float(shutter_count) * 8.0
+	if score <= 155.0:
+		return "S"
+	if score <= 260.0:
+		return "A"
+	if score <= 380.0:
+		return "B"
+	if score <= 520.0:
+		return "C"
+	return "D"
+
+func _build_clear_result_text() -> String:
+	var rank := _compute_run_rank()
+	var key := _run_record_key(selected_difficulty, current_layout_random)
+	var previous_best := _best_time_for(selected_difficulty, current_layout_random)
+	var is_new_record := previous_best < 0.0 or run_time_sec < previous_best
+	if is_new_record:
+		best_time_by_mode[key] = run_time_sec
+		_save_run_records()
+
+	var layout_name := "ランダム" if current_layout_random else "固定"
+	var best_text := _best_time_text_for(selected_difficulty, current_layout_random)
+	var record_text := "ベスト: %s%s" % [best_text, " (更新)" if is_new_record else ""]
+	return "ランク: %s\n時間: %s\n捕獲回数: %d\n停電回数: %d\n掃討回数: %d\n封鎖回数: %d\n難易度: %s (%s)\nデザイン: %s\n%s" % [
+		rank,
+		_format_run_time(run_time_sec),
+		catch_count,
+		blackout_count,
+		security_sweep_count,
+		shutter_count,
+		_difficulty_label(selected_difficulty),
+		layout_name,
+		_design_style_label(selected_design_style),
+		record_text
+	]
 
 func _build_mobile_controls() -> void:
 	mobile_controls_root = Control.new()
@@ -1072,7 +2682,7 @@ func _build_mobile_controls() -> void:
 	ui_root.add_child(mobile_controls_root)
 
 	mobile_move_hint = Label.new()
-	mobile_move_hint.text = "Left drag: Move | Right drag: Look | LURE button"
+	mobile_move_hint.text = "左下ドラッグ: 移動 | 右ドラッグ: 視点"
 	mobile_move_hint.anchor_left = 0.0
 	mobile_move_hint.anchor_top = 1.0
 	mobile_move_hint.anchor_right = 0.0
@@ -1085,7 +2695,7 @@ func _build_mobile_controls() -> void:
 	mobile_controls_root.add_child(mobile_move_hint)
 
 	mobile_run_button = Button.new()
-	mobile_run_button.text = "RUN"
+	mobile_run_button.text = "走る"
 	mobile_run_button.focus_mode = Control.FOCUS_NONE
 	mobile_run_button.mouse_filter = Control.MOUSE_FILTER_STOP
 	mobile_run_button.anchor_left = 1.0
@@ -1101,7 +2711,7 @@ func _build_mobile_controls() -> void:
 	mobile_controls_root.add_child(mobile_run_button)
 
 	mobile_lure_button = Button.new()
-	mobile_lure_button.text = "LURE"
+	mobile_lure_button.text = "誘導"
 	mobile_lure_button.focus_mode = Control.FOCUS_NONE
 	mobile_lure_button.mouse_filter = Control.MOUSE_FILTER_STOP
 	mobile_lure_button.anchor_left = 1.0
@@ -1116,7 +2726,7 @@ func _build_mobile_controls() -> void:
 	mobile_controls_root.add_child(mobile_lure_button)
 
 	mobile_interact_button = Button.new()
-	mobile_interact_button.text = "USE"
+	mobile_interact_button.text = "使う"
 	mobile_interact_button.focus_mode = Control.FOCUS_NONE
 	mobile_interact_button.mouse_filter = Control.MOUSE_FILTER_STOP
 	mobile_interact_button.anchor_left = 1.0
@@ -1129,18 +2739,22 @@ func _build_mobile_controls() -> void:
 	mobile_interact_button.offset_bottom = -70.0
 	mobile_interact_button.pressed.connect(_on_mobile_interact_pressed)
 	mobile_controls_root.add_child(mobile_interact_button)
+	_sync_mobile_touch_exclusion_rect()
 
 func _on_mobile_interact_pressed() -> void:
+	_request_audio_unlock()
 	if game_started:
 		_handle_interact_action()
 
 func _on_mobile_run_button_down() -> void:
+	_request_audio_unlock()
 	_set_mobile_run_pressed(true)
 
 func _on_mobile_run_button_up() -> void:
 	_set_mobile_run_pressed(false)
 
 func _on_mobile_lure_pressed() -> void:
+	_request_audio_unlock()
 	if game_started:
 		_try_trigger_lure()
 
@@ -1152,6 +2766,31 @@ func _set_mobile_controls_visible(visible: bool) -> void:
 	if mobile_controls_root != null:
 		mobile_controls_root.visible = visible
 	_update_mobile_lure_button()
+	_sync_mobile_touch_exclusion_rect()
+
+func _sync_mobile_touch_exclusion_rect() -> void:
+	if not mobile_controls_enabled:
+		return
+	if not player.has_method("set_mobile_ui_exclusion_rect"):
+		return
+
+	var has_exclusion := false
+	var exclusion_rect := Rect2(0.0, 0.0, 0.0, 0.0)
+	for candidate in [mobile_run_button, mobile_lure_button, mobile_interact_button]:
+		var button := candidate as Button
+		if button == null or not button.visible:
+			continue
+		var expanded := button.get_global_rect().grow(16.0)
+		if not has_exclusion:
+			exclusion_rect = expanded
+			has_exclusion = true
+		else:
+			exclusion_rect = exclusion_rect.merge(expanded)
+
+	if has_exclusion:
+		player.call("set_mobile_ui_exclusion_rect", exclusion_rect)
+	else:
+		player.call("set_mobile_ui_exclusion_rect", Rect2(0.0, 0.0, 0.0, 0.0))
 
 func _update_mobile_lure_button() -> void:
 	if mobile_lure_button == null:
@@ -1161,25 +2800,88 @@ func _update_mobile_lure_button() -> void:
 	can_use_lure = can_use_lure and lure_charges > 0 and lure_cooldown_timer <= 0.0
 	mobile_lure_button.disabled = not can_use_lure
 	if lure_cooldown_timer > 0.0:
-		mobile_lure_button.text = "LURE..."
+		mobile_lure_button.text = "誘導..."
 	else:
-		mobile_lure_button.text = "LURE"
+		mobile_lure_button.text = "誘導"
 
 func _on_code_submitted(text: String) -> void:
+	if terminal_lockout_timer > 0.0:
+		terminal_info_label.text = "アラームロック中: %s" % _format_run_time(terminal_lockout_timer)
+		return
+
 	var typed_code := text.strip_edges().to_upper()
 	if typed_code.length() != 3:
-		terminal_info_label.text = "Code must be 3 letters."
+		terminal_info_label.text = "コードは3文字で入力してください。"
 		code_edit.grab_focus()
 		return
 
 	if _signature_from_code(typed_code) == required_signature:
 		terminal_unlocked = true
+		terminal_failed_attempts = 0
 		_update_status_text()
 		_close_terminal_panel()
 	else:
-		terminal_info_label.text = "Incorrect code."
+		terminal_failed_attempts += 1
+		terminal_info_label.text = "コードが違います。"
 		code_edit.select_all()
 		code_edit.grab_focus()
+		if patrol_enemy != null and terminal_point != null and patrol_enemy.has_method("investigate_sound"):
+			patrol_enemy.call("investigate_sound", terminal_point.global_position, 1.0)
+		if terminal_failed_attempts >= 2:
+			terminal_failed_attempts = 0
+			terminal_lockout_timer = TERMINAL_ALARM_LOCKOUT
+			clear_label.text = "端末アラーム作動。ロック開始。"
+			_close_terminal_panel()
+	_refresh_terminal_entry_ui()
+
+func _on_terminal_text_changed(_new_text: String) -> void:
+	_refresh_terminal_entry_ui()
+
+func _on_terminal_letter_button_pressed(index: int) -> void:
+	if not code_entry_open:
+		return
+	if index < 0 or index >= collected_letters.size():
+		return
+	if code_edit == null:
+		return
+	if code_edit.text.length() >= code_edit.max_length:
+		return
+	code_edit.text += collected_letters[index]
+	_refresh_terminal_entry_ui()
+
+func _on_terminal_backspace_pressed() -> void:
+	if not code_entry_open or code_edit == null:
+		return
+	if code_edit.text.is_empty():
+		return
+	var current_text := code_edit.text
+	code_edit.text = current_text.substr(0, current_text.length() - 1)
+	_refresh_terminal_entry_ui()
+
+func _on_terminal_submit_pressed() -> void:
+	if not code_entry_open or code_edit == null:
+		return
+	_on_code_submitted(code_edit.text)
+
+func _refresh_terminal_entry_ui() -> void:
+	if code_edit == null:
+		return
+	var typed_len := code_edit.text.length()
+	for index in terminal_letter_buttons.size():
+		var button := terminal_letter_buttons[index]
+		if button == null:
+			continue
+		if index < collected_letters.size():
+			button.text = collected_letters[index]
+			button.disabled = not code_entry_open or typed_len >= code_edit.max_length
+		else:
+			button.text = "-"
+			button.disabled = true
+
+	if terminal_backspace_button != null:
+		terminal_backspace_button.disabled = not code_entry_open or typed_len <= 0
+	if terminal_submit_button != null:
+		terminal_submit_button.disabled = not code_entry_open or typed_len != code_edit.max_length
 
 func _signature_from_letters(letters: Array[String]) -> String:
 	var sorted_letters := letters.duplicate()
@@ -1361,6 +3063,13 @@ func _compute_audio_threat() -> float:
 	if is_player_hidden:
 		threat *= 0.4
 
+	if blackout_active:
+		threat = minf(1.0, threat + 0.08)
+	if security_sweep_active:
+		threat = minf(1.0, threat + 0.09)
+	if shutter_active:
+		threat = minf(1.0, threat + 0.05)
+
 	return clampf(threat, 0.0, 1.0)
 
 func _enemy_approach_factor(flat_to_player: Vector3) -> float:
@@ -1394,6 +3103,23 @@ func _is_audio_unlock_event(event: InputEvent) -> bool:
 		return (event as InputEventKey).pressed and not (event as InputEventKey).echo
 	return false
 
+func _request_audio_unlock() -> void:
+	audio_unlock_retry_timer = 0.0
+	_unlock_audio_playback()
+
+func _update_mobile_audio_unlock(delta: float) -> void:
+	if audio_unlocked:
+		return
+	if not game_started:
+		return
+
+	audio_unlock_retry_timer -= delta
+	if audio_unlock_retry_timer > 0.0:
+		return
+
+	audio_unlock_retry_timer = AUDIO_UNLOCK_RETRY_INTERVAL
+	_unlock_audio_playback()
+
 func _unlock_audio_playback() -> void:
 	if bgm_player == null or heartbeat_player == null:
 		return
@@ -1403,7 +3129,7 @@ func _unlock_audio_playback() -> void:
 	if not heartbeat_player.playing:
 		heartbeat_player.play()
 
-	audio_unlocked = bgm_player.playing and heartbeat_player.playing
+	audio_unlocked = bgm_player.playing or heartbeat_player.playing
 
 func _load_bgm_stream() -> AudioStream:
 	if ResourceLoader.exists(EXTERNAL_BGM_PATH):
@@ -1444,22 +3170,23 @@ func _get_nearby_locker_index() -> int:
 func _hide_in_locker(locker_index: int) -> void:
 	if locker_index < 0 or locker_index >= locker_hide_points.size():
 		return
-	if patrol_enemy != null and patrol_enemy.has_method("is_chasing") and bool(patrol_enemy.call("is_chasing")):
-		if patrol_enemy.has_method("is_target_visible") and bool(patrol_enemy.call("is_target_visible")):
-			clear_label.text = "Too exposed to hide right now. Break line of sight first."
+	if patrol_enemy != null and patrol_enemy.has_method("is_target_visible"):
+		if bool(patrol_enemy.call("is_target_visible")):
+			clear_label.text = "見られている間はロッカーに入れない。"
 			return
 
 	is_player_hidden = true
 	hidden_locker_index = locker_index
 	player.global_position = locker_hide_points[locker_index].global_position
 	player.velocity = Vector3.ZERO
+	_set_enemy_target_hidden(true)
 	_set_player_controls(true)
 	_set_player_movement_enabled(false)
 	if mobile_controls_enabled:
 		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	else:
 		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
-	clear_label.text = "Hidden in locker. Press E to leave."
+	clear_label.text = "ロッカーに潜伏中。Eで出る。"
 	_update_status_text()
 
 func _leave_locker() -> void:
@@ -1473,6 +3200,7 @@ func _leave_locker() -> void:
 	if previous_index >= 0 and previous_index < locker_exit_points.size():
 		player.global_position = locker_exit_points[previous_index].global_position
 	player.velocity = Vector3.ZERO
+	_set_enemy_target_hidden(false)
 	_set_player_controls(true)
 	_set_player_movement_enabled(true)
 	if not game_cleared and not code_entry_open:
@@ -1480,7 +3208,7 @@ func _leave_locker() -> void:
 			Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 		else:
 			Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
-	clear_label.text = "Left locker."
+	clear_label.text = "ロッカーから出た。"
 	_update_status_text()
 
 func _get_nearby_lure_spot() -> Marker3D:
@@ -1503,10 +3231,10 @@ func _try_trigger_lure() -> bool:
 	if is_player_hidden:
 		return false
 	if lure_charges <= 0:
-		clear_label.text = "No lure charges left."
+		clear_label.text = "誘導チャージが残っていない。"
 		return false
 	if lure_cooldown_timer > 0.0:
-		clear_label.text = "Lure cooling down..."
+		clear_label.text = "誘導ビーコンはクールダウン中..."
 		return false
 
 	var lure_marker := _get_nearby_lure_spot()
@@ -1515,7 +3243,7 @@ func _try_trigger_lure() -> bool:
 
 	lure_charges -= 1
 	lure_cooldown_timer = LURE_COOLDOWN
-	clear_label.text = "Lure beacon triggered."
+	clear_label.text = "誘導ビーコンを作動。"
 
 	if patrol_enemy != null and patrol_enemy.has_method("investigate_sound"):
 		patrol_enemy.call("investigate_sound", lure_marker.global_position, 1.0)
@@ -1530,20 +3258,34 @@ func _update_hidden_locker_risk() -> void:
 		return
 	if hidden_locker_index < 0 or hidden_locker_index >= locker_hide_points.size():
 		return
-	if patrol_enemy == null:
-		return
-	if not patrol_enemy.has_method("is_searching"):
-		return
-	if not bool(patrol_enemy.call("is_searching")):
-		return
-
-	var locker_position := locker_hide_points[hidden_locker_index].global_position
-	if patrol_enemy.global_position.distance_to(locker_position) <= 1.9:
-		clear_label.text = "Enemy checked the locker."
-		_on_player_caught()
+	# In this prototype, lockers are a full concealment state.
+	_set_enemy_target_hidden(true)
 
 func _on_return_to_title_pressed() -> void:
 	_return_to_title()
+
+func _on_retry_run_pressed() -> void:
+	_restart_current_run()
+
+func _restart_current_run() -> void:
+	if code_entry_open:
+		_close_terminal_panel()
+	game_started = false
+	game_cleared = false
+	escape_sequence_running = false
+	is_player_hidden = false
+	hidden_locker_index = -1
+	audio_threat_level = 0.0
+	_set_blackout_active(false)
+	_set_security_sweep_active(false)
+	_set_shutter_active(false)
+	if clear_panel != null:
+		clear_panel.visible = false
+	if escape_fade_rect != null:
+		escape_fade_rect.modulate.a = 0.0
+	_set_player_controls(false)
+	_set_player_movement_enabled(false)
+	_start_game(current_layout_random)
 
 func _return_to_title() -> void:
 	if code_entry_open:
@@ -1555,6 +3297,9 @@ func _return_to_title() -> void:
 	is_player_hidden = false
 	hidden_locker_index = -1
 	audio_threat_level = 0.0
+	_set_blackout_active(false)
+	_set_security_sweep_active(false)
+	_set_shutter_active(false)
 
 	_reset_runtime_state()
 	_set_player_controls(false)

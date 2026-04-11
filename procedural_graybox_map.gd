@@ -203,7 +203,7 @@ func _build_start_area(landmarks: Node3D, start_cell: Vector2i) -> void:
 	start_sign.name = "StartSign"
 	start_sign.position = Vector3(0, 2, -1.4)
 	start_sign.billboard = BaseMaterial3D.BILLBOARD_ENABLED
-	start_sign.text = "START ZONE"
+	start_sign.text = "開始エリア"
 	start_area.add_child(start_sign)
 
 func _build_exit_terminal_area(landmarks: Node3D, exit_cell: Vector2i) -> void:
@@ -225,7 +225,7 @@ func _build_exit_terminal_area(landmarks: Node3D, exit_cell: Vector2i) -> void:
 	exit_sign.name = "ExitSign"
 	exit_sign.position = Vector3(0, 2.3, -1.9)
 	exit_sign.billboard = BaseMaterial3D.BILLBOARD_ENABLED
-	exit_sign.text = "EMERGENCY EXIT"
+	exit_sign.text = "非常口"
 	exit_area.add_child(exit_sign)
 
 	var exit_door := AnimatableBody3D.new()
@@ -313,7 +313,7 @@ func _build_hide_spots(landmarks: Node3D, locker_cells: Array[Vector2i]) -> void
 		locker_label.name = "LockerLabel"
 		locker_label.position = Vector3(0, 2.35, 0.45)
 		locker_label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
-		locker_label.text = "LOCKER"
+		locker_label.text = "ロッカー"
 		locker.add_child(locker_label)
 
 		var area := Area3D.new()
@@ -357,7 +357,7 @@ func _build_lure_spots(landmarks: Node3D, lure_cells: Array[Vector2i]) -> void:
 		beacon_label.name = "BeaconLabel"
 		beacon_label.position = Vector3(0, 2.15, 0)
 		beacon_label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
-		beacon_label.text = "LURE Q"
+		beacon_label.text = "ベルポイント"
 		spot.add_child(beacon_label)
 
 		var lure_point := Marker3D.new()
