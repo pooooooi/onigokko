@@ -2,9 +2,10 @@ extends Node3D
 
 const INTERACT_DISTANCE: float = 2.3
 const ENEMY_OBSERVE_INTERVAL: float = 0.9
-const LURE_INTERACT_DISTANCE: float = 2.6
-const LURE_COOLDOWN: float = 5.0
-const MAX_LURE_CHARGES: int = 3
+const STEALTH_PICKUP_DISTANCE: float = 2.6
+const STEALTH_DURATION: float = 3.2
+const STEALTH_COOLDOWN: float = 20.0
+const BASE_STEALTH_CAPACITY: int = 2
 const LETTER_POOL: Array[String] = [
 	"A", "B", "C", "D", "E", "F", "G", "H",
 	"J", "K", "L", "M", "N", "P", "R", "S",
@@ -13,6 +14,7 @@ const LETTER_POOL: Array[String] = [
 const PICKUP_SCENE: PackedScene = preload("res://code_letter_pickup.tscn")
 const ENEMY_SCENE: PackedScene = preload("res://patrol_enemy.tscn")
 const PROCEDURAL_MAP_SCENE: PackedScene = preload("res://procedural_graybox_map.tscn")
+const COMPLEX_MAP_SCENE: PackedScene = preload("res://procedural_complex_map.tscn")
 const EXTERNAL_BGM_PATH: String = "res://MusMus-BGM-173.mp3"
 const EXTERNAL_HEARTBEAT_PATH: String = "res://audio/heartbeat_loop.mp3"
 const AUDIO_SAMPLE_RATE: int = 22050
@@ -28,6 +30,8 @@ const SECURITY_SWEEP_DURATION_MIN: float = 9.0
 const SECURITY_SWEEP_DURATION_MAX: float = 15.0
 const SHUTTER_DURATION_MIN: float = 10.0
 const SHUTTER_DURATION_MAX: float = 16.0
+const ONBOARDING_DURATION: float = 120.0
+const FINALE_PRESSURE_DURATION: float = 18.0
 const TERMINAL_ALARM_LOCKOUT: float = 14.0
 const RUN_RECORD_CONFIG_PATH: String = "user://run_records.cfg"
 const BUNDLED_JP_FONT: Font = preload("res://fonts/NotoSansJP-Regular.ttf")
@@ -59,21 +63,21 @@ const DIFFICULTY_SETTINGS: Dictionary = {
 		"enemy_speed_mult": 0.88,
 		"enemy_detection_mult": 0.9,
 		"enemy_learning_mult": 0.8,
-		"lure_bonus": 1,
+		"stealth_capacity_bonus": 1,
 		"catches_limit": 6
 	},
 	"NORMAL": {
 		"enemy_speed_mult": 1.0,
 		"enemy_detection_mult": 1.0,
 		"enemy_learning_mult": 1.0,
-		"lure_bonus": 0,
+		"stealth_capacity_bonus": 0,
 		"catches_limit": 5
 	},
 	"HARD": {
 		"enemy_speed_mult": 1.14,
 		"enemy_detection_mult": 1.12,
 		"enemy_learning_mult": 1.2,
-		"lure_bonus": - 1,
+		"stealth_capacity_bonus": - 1,
 		"catches_limit": 4
 	}
 }
@@ -93,7 +97,8 @@ var enemy_patrol_markers: Array[Marker3D] = []
 var locker_interact_areas: Array[Area3D] = []
 var locker_hide_points: Array[Marker3D] = []
 var locker_exit_points: Array[Marker3D] = []
-var lure_spot_markers: Array[Marker3D] = []
+var stealth_spot_markers: Array[Marker3D] = []
+var stealth_spot_available: Array[bool] = []
 var power_fuse_root: Node3D
 var power_fuse_nodes: Array[Node3D] = []
 var power_fuse_indicator_meshes: Array[MeshInstance3D] = []
@@ -107,12 +112,17 @@ var patrol_enemy: PatrolEnemy
 var enemy_observe_timer := 0.0
 var is_player_hidden := false
 var hidden_locker_index := -1
-var lure_charges := MAX_LURE_CHARGES
-var lure_cooldown_timer := 0.0
+var stealth_charges := 0
+var stealth_capacity := BASE_STEALTH_CAPACITY
+var stealth_active := false
+var stealth_timer := 0.0
+var stealth_cooldown_timer := 0.0
 
 var status_label: Label
 var prompt_label: Label
 var clear_label: Label
+var objective_label: Label
+var enemy_notice_label: Label
 var ui_root: Control
 var terminal_panel: PanelContainer
 var terminal_info_label: Label
@@ -133,6 +143,7 @@ var mode_info_label: Label
 var difficulty_option: OptionButton
 var design_option: OptionButton
 var fixed_mode_button: Button
+var complex_mode_button: Button
 var random_mode_button: Button
 var clear_panel: PanelContainer
 var clear_title_label: Label
@@ -156,6 +167,7 @@ var school_dressing_root: Node3D
 var selected_difficulty: String = "NORMAL"
 var selected_design_style: String = "HYBRID"
 var current_layout_random := false
+var current_layout_complex := false
 var run_time_sec := 0.0
 var catch_count := 0
 var best_time_by_mode: Dictionary = {}
@@ -175,6 +187,16 @@ var shutter_active := false
 var shutter_timer := 0.0
 var shutter_next_timer := 0.0
 var shutter_count := 0
+var onboarding_active := false
+var onboarding_timer := 0.0
+var onboarding_step := 0
+var first_run_tutorial_seen := false
+var finale_pressure_triggered := false
+var finale_pressure_active := false
+var finale_pressure_timer := 0.0
+var enemy_notice_timer := 0.0
+var last_enemy_visible := false
+var last_enemy_state := ""
 var shutter_barrier_body: StaticBody3D
 var shutter_candidate_points: Array[Dictionary] = []
 var terminal_lockout_timer := 0.0
@@ -184,12 +206,14 @@ var asset_base_info_cache: Dictionary = {}
 var passage_hint_root: Node3D
 var ui_font_jp: Font
 var ui_theme_jp: Theme
+var ui_font_size := 18
 
 func _ready() -> void:
 	randomize()
 	_build_audio()
 	_build_ui()
 	_setup_japanese_font_support()
+	_configure_ui_layout_for_platform()
 	_load_run_records()
 	_set_player_controls(false)
 	_show_mode_select()
@@ -203,12 +227,15 @@ func _process(delta: float) -> void:
 	if not game_cleared and not escape_sequence_running:
 		run_time_sec += delta
 	terminal_lockout_timer = maxf(0.0, terminal_lockout_timer - delta)
+	_update_onboarding_flow(delta)
+	_update_finale_pressure(delta)
+	_update_enemy_notice(delta)
 	_update_blackout_event(delta)
 	_update_security_sweep_event(delta)
 	_update_shutter_event(delta)
 	_update_prompt_text()
 	_update_enemy_learning(delta)
-	_update_lure_cooldown(delta)
+	_update_stealth_state(delta)
 	_update_hidden_locker_risk()
 	_update_status_text()
 
@@ -231,7 +258,7 @@ func _unhandled_input(event: InputEvent) -> void:
 			return
 
 		if event.keycode == KEY_Q:
-			if _try_trigger_lure():
+			if _try_use_stealth():
 				get_viewport().set_input_as_handled()
 			return
 
@@ -253,6 +280,11 @@ func _handle_interact_action() -> bool:
 	var pickup := _get_nearby_pickup()
 	if pickup != null:
 		_collect_pickup(pickup)
+		return true
+
+	var stealth_spot_index := _get_nearby_stealth_spot_index()
+	if stealth_spot_index >= 0:
+		_collect_stealth_item(stealth_spot_index)
 		return true
 
 	var fuse_index := _get_nearby_power_fuse_index()
@@ -287,28 +319,34 @@ func _show_mode_select() -> void:
 	if design_option != null:
 		design_option.selected = max(0, DESIGN_STYLE_ORDER.find(selected_design_style))
 	_refresh_mode_info_text()
-	status_label.text = "固定マップかランダムマップを選んでください。"
+	status_label.text = "チュートリアル固定 / 複雑固定 / ランダム を選んでください。"
 	prompt_label.text = ""
 	clear_label.text = ""
+	_update_objective_text()
 	_set_player_controls(false)
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	_set_mobile_controls_visible(false)
 
 func _on_select_fixed_mode() -> void:
 	_request_audio_unlock()
-	_start_game(false)
+	_start_game(false, false)
+
+func _on_select_complex_mode() -> void:
+	_request_audio_unlock()
+	_start_game(false, true)
 
 func _on_select_random_mode() -> void:
 	_request_audio_unlock()
-	_start_game(true)
+	_start_game(true, false)
 
-func _start_game(use_random_layout: bool) -> void:
+func _start_game(use_random_layout: bool, use_complex_fixed_layout: bool = false) -> void:
 	if game_started:
 		return
 
 	_reset_runtime_state()
 	current_layout_random = use_random_layout
-	_prepare_map(use_random_layout)
+	current_layout_complex = use_complex_fixed_layout and not use_random_layout
+	_prepare_map(use_random_layout, current_layout_complex)
 	if not _resolve_map_nodes():
 		clear_label.text = "マップの初期化に失敗しました。"
 		return
@@ -344,6 +382,7 @@ func _start_game(use_random_layout: bool) -> void:
 		_design_style_label(selected_design_style)
 	]
 	_update_status_text()
+	_update_objective_text()
 
 func _reset_runtime_state() -> void:
 	required_signature = ""
@@ -360,8 +399,12 @@ func _reset_runtime_state() -> void:
 	enemy_observe_timer = 0.0
 	is_player_hidden = false
 	hidden_locker_index = -1
-	lure_charges = MAX_LURE_CHARGES
-	lure_cooldown_timer = 0.0
+	stealth_charges = 0
+	stealth_capacity = BASE_STEALTH_CAPACITY
+	stealth_active = false
+	stealth_timer = 0.0
+	stealth_cooldown_timer = 0.0
+	stealth_spot_available.clear()
 	run_time_sec = 0.0
 	catch_count = 0
 	blackout_count = 0
@@ -371,6 +414,15 @@ func _reset_runtime_state() -> void:
 	security_sweep_timer = 0.0
 	security_sweep_next_timer = 0.0
 	shutter_count = 0
+	onboarding_active = not first_run_tutorial_seen
+	onboarding_timer = ONBOARDING_DURATION
+	onboarding_step = 0
+	finale_pressure_triggered = false
+	finale_pressure_active = false
+	finale_pressure_timer = 0.0
+	enemy_notice_timer = 0.0
+	last_enemy_visible = false
+	last_enemy_state = ""
 	shutter_timer = 0.0
 	shutter_next_timer = 0.0
 	shutter_candidate_points.clear()
@@ -391,6 +443,8 @@ func _reset_runtime_state() -> void:
 	enemy_runtime_base_stats.clear()
 	prompt_label.text = ""
 	clear_label.text = ""
+	if enemy_notice_label != null:
+		enemy_notice_label.text = ""
 	if clear_panel != null:
 		clear_panel.visible = false
 	if clear_stats_label != null:
@@ -398,7 +452,7 @@ func _reset_runtime_state() -> void:
 	if escape_fade_rect != null:
 		escape_fade_rect.modulate.a = 0.0
 
-func _prepare_map(use_random_layout: bool) -> void:
+func _prepare_map(use_random_layout: bool, use_complex_fixed_layout: bool = false) -> void:
 	var existing := get_node_or_null("GrayboxMap")
 	if use_random_layout:
 		if existing != null:
@@ -411,17 +465,25 @@ func _prepare_map(use_random_layout: bool) -> void:
 		map_root = generated_map
 		return
 
-	var existing_is_fixed := false
+	var existing_matches_requested := false
 	if existing != null:
-		existing_is_fixed = (existing.scene_file_path == "res://graybox_map.tscn")
+		if use_complex_fixed_layout:
+			existing_matches_requested = (existing.scene_file_path == "res://procedural_complex_map.tscn")
+		else:
+			existing_matches_requested = (existing.scene_file_path == "res://graybox_map.tscn")
 
-	if existing == null or not existing_is_fixed:
+	if existing == null or not existing_matches_requested:
 		if existing != null:
 			existing.free()
-		var fallback_map := preload("res://graybox_map.tscn").instantiate() as Node3D
+		var fallback_scene: PackedScene = COMPLEX_MAP_SCENE if use_complex_fixed_layout else preload("res://graybox_map.tscn")
+		var fallback_map := fallback_scene.instantiate() as Node3D
+		if use_complex_fixed_layout and fallback_map.has_method("generate"):
+			fallback_map.call("generate")
 		fallback_map.name = "GrayboxMap"
 		add_child(fallback_map)
 		existing = fallback_map
+	elif use_complex_fixed_layout and existing.has_method("generate"):
+		existing.call("generate")
 	map_root = existing as Node3D
 
 func _resolve_map_nodes() -> bool:
@@ -440,7 +502,8 @@ func _resolve_map_nodes() -> bool:
 	locker_interact_areas.clear()
 	locker_hide_points.clear()
 	locker_exit_points.clear()
-	lure_spot_markers.clear()
+	stealth_spot_markers.clear()
+	stealth_spot_available.clear()
 
 	var code_spots_root := map_root.get_node_or_null("Landmarks/CodeLetterSpots")
 	if code_spots_root != null:
@@ -480,17 +543,18 @@ func _resolve_map_nodes() -> bool:
 				locker_hide_points.append(hide_point)
 				locker_exit_points.append(exit_point)
 
-	var lure_spots_root := map_root.get_node_or_null("Landmarks/LureSpots")
-	if lure_spots_root != null:
-		var lure_nodes: Array[Node] = []
-		for child in lure_spots_root.get_children():
+	var stealth_spots_root := map_root.get_node_or_null("Landmarks/LureSpots")
+	if stealth_spots_root != null:
+		var stealth_nodes: Array[Node] = []
+		for child in stealth_spots_root.get_children():
 			if child is Node:
-				lure_nodes.append(child)
-		_sort_nodes_by_name(lure_nodes)
-		for lure_node in lure_nodes:
-			var lure_point := lure_node.get_node_or_null("LurePoint") as Marker3D
-			if lure_point != null:
-				lure_spot_markers.append(lure_point)
+				stealth_nodes.append(child)
+		_sort_nodes_by_name(stealth_nodes)
+		for stealth_node in stealth_nodes:
+			var stealth_point := stealth_node.get_node_or_null("LurePoint") as Marker3D
+			if stealth_point != null:
+				stealth_spot_markers.append(stealth_point)
+				stealth_spot_available.append(true)
 
 	if start_spawn == null or terminal_point == null:
 		return false
@@ -643,16 +707,16 @@ func _restyle_landmark_labels() -> void:
 					locker_label.text = "ロッカー"
 					locker_label.modulate = Color(0.9, 0.86, 0.7, 1.0)
 
-	var lure_root := map_root.get_node_or_null("Landmarks/LureSpots")
-	if lure_root != null:
-		for lure_spot in lure_root.get_children():
-			var beacon_label := lure_spot.get_node_or_null("BeaconLabel") as Label3D
+	var stealth_root := map_root.get_node_or_null("Landmarks/LureSpots")
+	if stealth_root != null:
+		for stealth_spot in stealth_root.get_children():
+			var beacon_label := stealth_spot.get_node_or_null("BeaconLabel") as Label3D
 			if beacon_label != null:
 				if selected_design_style == "HYBRID":
-					beacon_label.text = "ノイズ端末"
+					beacon_label.text = "ステルス補給"
 					beacon_label.modulate = Color(0.62, 0.95, 1.0, 1.0)
 				else:
-					beacon_label.text = "ベルポイント"
+					beacon_label.text = "ステルス補給"
 					beacon_label.modulate = Color(0.95, 0.9, 0.65, 1.0)
 
 func _restyle_facility_lights() -> void:
@@ -775,7 +839,9 @@ func _apply_space_modular_redesign(parent: Node3D) -> void:
 	var gate_asset := SPACE_KIT_GLB_BASE_PATH + "gate-door-window.glb"
 	var cables_asset := SPACE_KIT_GLB_BASE_PATH + "cables.glb"
 
-	if current_layout_random:
+	# Complex-fixed and random layouts keep base geometry visuals to avoid
+	# floor/wall mismatch from heavy visual rebuilds.
+	if current_layout_random or current_layout_complex:
 		_apply_space_modular_random_overlay(parent, wall_detail_asset, gate_asset, cables_asset)
 		return
 
@@ -803,8 +869,8 @@ func _apply_space_modular_redesign(parent: Node3D) -> void:
 	if terminal_point != null:
 		_spawn_asset_instance(accents_root, gate_asset, terminal_point.global_position + Vector3(0.0, 0.0, -2.2), 180.0, 0.24)
 
-	for index in lure_spot_markers.size():
-		var lure_marker := lure_spot_markers[index]
+	for index in stealth_spot_markers.size():
+		var lure_marker := stealth_spot_markers[index]
 		_spawn_asset_instance(
 			accents_root,
 			wall_detail_asset,
@@ -1493,10 +1559,14 @@ func _spawn_enemy() -> void:
 	map_root.add_child(patrol_enemy)
 	patrol_enemy.setup(player, patrol_points)
 	patrol_enemy.caught_player.connect(_on_player_caught)
+	if patrol_enemy.has_method("is_target_visible"):
+		last_enemy_visible = bool(patrol_enemy.call("is_target_visible"))
+	if patrol_enemy.has_method("get_state_name"):
+		last_enemy_state = String(patrol_enemy.call("get_state_name"))
 	_move_enemy_spawn_to_exit_if_needed()
 
 func _move_enemy_spawn_to_exit_if_needed() -> void:
-	if not current_layout_random:
+	if not (current_layout_random or current_layout_complex):
 		return
 	if patrol_enemy == null or terminal_point == null:
 		return
@@ -1505,7 +1575,8 @@ func _move_enemy_spawn_to_exit_if_needed() -> void:
 
 func _apply_selected_difficulty_to_session() -> void:
 	var settings := _selected_difficulty_settings()
-	lure_charges = max(1, MAX_LURE_CHARGES + int(settings.get("lure_bonus", 0)))
+	stealth_capacity = max(1, BASE_STEALTH_CAPACITY + int(settings.get("stealth_capacity_bonus", 0)))
+	stealth_charges = mini(stealth_charges, stealth_capacity)
 	if patrol_enemy == null:
 		return
 
@@ -1550,7 +1621,7 @@ func _setup_power_fuses() -> void:
 	var candidate_points: Array[Vector3] = []
 	for marker in code_spot_markers:
 		candidate_points.append(marker.global_position)
-	for marker in lure_spot_markers:
+	for marker in stealth_spot_markers:
 		candidate_points.append(marker.global_position)
 	for marker in locker_hide_points:
 		candidate_points.append(marker.global_position)
@@ -1751,6 +1822,8 @@ func _schedule_next_blackout() -> void:
 func _update_blackout_event(delta: float) -> void:
 	if game_cleared or escape_sequence_running:
 		return
+	if onboarding_active:
+		return
 	if not _is_power_restored():
 		return
 
@@ -1792,6 +1865,8 @@ func _schedule_next_security_sweep() -> void:
 
 func _update_security_sweep_event(delta: float) -> void:
 	if game_cleared or escape_sequence_running:
+		return
+	if onboarding_active:
 		return
 	if not _is_power_restored():
 		return
@@ -1871,6 +1946,8 @@ func _schedule_next_shutter() -> void:
 
 func _update_shutter_event(delta: float) -> void:
 	if game_cleared or escape_sequence_running:
+		return
+	if onboarding_active:
 		return
 	if not _is_power_restored():
 		return
@@ -2102,44 +2179,167 @@ func _update_status_text() -> void:
 	var lockout_state := "-"
 	if terminal_lockout_timer > 0.0:
 		lockout_state = _format_run_time(terminal_lockout_timer)
-	var stealth_state := "潜伏中" if is_player_hidden else "露出中"
-	var threat_text := "-"
-	var seen_state := "未発見"
-	var enemy_state := "-"
-	var event_tags: Array[String] = []
-	if blackout_active:
-		event_tags.append("停電")
-	if security_sweep_active:
-		event_tags.append("掃討")
-	if shutter_active:
-		event_tags.append("封鎖")
-	var event_state := "通常" if event_tags.is_empty() else "+".join(event_tags)
-	if patrol_enemy != null and patrol_enemy.has_method("get_learning_level"):
-		var level := float(patrol_enemy.call("get_learning_level"))
-		threat_text = "%d%%" % int(round(level * 100.0))
-	if patrol_enemy != null and patrol_enemy.has_method("is_target_visible"):
-		var is_seen := bool(patrol_enemy.call("is_target_visible"))
-		seen_state = "視認" if is_seen else "未発見"
-	if patrol_enemy != null and patrol_enemy.has_method("get_state_name"):
-		enemy_state = String(patrol_enemy.call("get_state_name"))
-	status_label.text = "文字: %s (%d/3)  電源: %s  端末: %s  ロック: %s  誘導: %d  脅威: %s  敵: %s  状態: %s  視線: %s  事象: %s  時間: %s  捕獲: %d/%d  難易度: %s" % [
+	var stealth_state_text := "%d/%d" % [stealth_charges, stealth_capacity]
+	if stealth_active:
+		stealth_state_text = "%s(発動中)" % stealth_state_text
+	elif stealth_cooldown_timer > 0.0:
+		stealth_state_text = "%s(CT:%ds)" % [stealth_state_text, int(ceil(stealth_cooldown_timer))]
+	status_label.text = "進行: 文字 %s (%d/3) | 電源 %s | 端末 %s | ロック %s | ステルス %s | 時間 %s | 捕獲 %d/%d | 難易度 %s" % [
 		letters_text,
 		collected_letters.size(),
 		power_state,
 		terminal_state,
 		lockout_state,
-		lure_charges,
-		threat_text,
-		enemy_state,
-		stealth_state,
-		seen_state,
-		event_state,
+		stealth_state_text,
 		_format_run_time(run_time_sec),
 		catch_count,
 		_catch_limit_for_difficulty(),
 		_difficulty_label(selected_difficulty)
 	]
+	_update_objective_text()
 	_update_mobile_lure_button()
+
+func _update_onboarding_flow(delta: float) -> void:
+	if not onboarding_active:
+		return
+	if game_cleared or escape_sequence_running:
+		onboarding_active = false
+		return
+
+	onboarding_timer = maxf(0.0, onboarding_timer - delta)
+	if onboarding_step == 0 and onboarding_timer <= 108.0:
+		clear_label.text = "チュートリアル: WASDで移動、Shiftで走る。"
+		onboarding_step = 1
+	elif onboarding_step == 1 and onboarding_timer <= 84.0:
+		clear_label.text = "チュートリアル: Eで調べる・回収・端末操作。"
+		onboarding_step = 2
+	elif onboarding_step == 2 and onboarding_timer <= 58.0:
+		clear_label.text = "チュートリアル: 補給地点でE。Qで短時間ステルス。"
+		onboarding_step = 3
+	elif onboarding_step == 3 and onboarding_timer <= 30.0:
+		clear_label.text = "チュートリアル: 見つかったら視線を切り、ロッカーへ退避。"
+		onboarding_step = 4
+
+	if onboarding_timer <= 0.0:
+		_complete_first_run_tutorial()
+		clear_label.text = "チュートリアル終了。ここから通常進行。"
+
+func _complete_first_run_tutorial() -> void:
+	onboarding_active = false
+	if first_run_tutorial_seen:
+		return
+	first_run_tutorial_seen = true
+	_save_run_records()
+
+func _trigger_finale_pressure() -> void:
+	if finale_pressure_triggered:
+		return
+	finale_pressure_triggered = true
+	finale_pressure_active = true
+	finale_pressure_timer = FINALE_PRESSURE_DURATION
+	clear_label.text = "終盤警報: 追跡圧が上がった。端末へ急げ。"
+
+	# Guarantee one strong climax beat near the endgame.
+	if not blackout_active:
+		blackout_count += 1
+		_set_blackout_active(true)
+		blackout_timer = 8.0
+	if not security_sweep_active:
+		security_sweep_count += 1
+		_set_security_sweep_active(true)
+		security_sweep_timer = 12.0
+	if patrol_enemy != null and patrol_enemy.has_method("investigate_sound"):
+		var target_pos := terminal_point.global_position if terminal_point != null else player.global_position
+		patrol_enemy.call("investigate_sound", target_pos, 1.0)
+
+func _update_finale_pressure(delta: float) -> void:
+	if game_cleared or escape_sequence_running:
+		finale_pressure_active = false
+		return
+
+	if not finale_pressure_triggered and _is_power_restored() and collected_letters.size() >= 2 and not terminal_unlocked:
+		_trigger_finale_pressure()
+
+	if not finale_pressure_active:
+		return
+	finale_pressure_timer = maxf(0.0, finale_pressure_timer - delta)
+	if finale_pressure_timer <= 0.0:
+		finale_pressure_active = false
+
+func _queue_enemy_notice(text: String, duration: float = 2.6) -> void:
+	if enemy_notice_label == null:
+		return
+	enemy_notice_label.text = text
+	enemy_notice_timer = duration
+
+func _update_enemy_notice(delta: float) -> void:
+	if enemy_notice_timer > 0.0:
+		enemy_notice_timer = maxf(0.0, enemy_notice_timer - delta)
+		if enemy_notice_timer <= 0.0 and enemy_notice_label != null:
+			enemy_notice_label.text = ""
+
+	if not game_started or game_cleared or patrol_enemy == null:
+		return
+
+	var current_visible := false
+	var has_visible := false
+	if patrol_enemy.has_method("is_target_visible"):
+		current_visible = bool(patrol_enemy.call("is_target_visible"))
+		has_visible = true
+		if current_visible != last_enemy_visible:
+			_queue_enemy_notice("敵視線: 視認" if current_visible else "敵視線: 見失った")
+			last_enemy_visible = current_visible
+
+	if patrol_enemy.has_method("get_state_name"):
+		var state_name := String(patrol_enemy.call("get_state_name"))
+		if state_name != last_enemy_state:
+			if state_name == "追跡":
+				_queue_enemy_notice("敵状態: 追跡開始。視線を切れ。", 3.1)
+			elif state_name == "捜索":
+				_queue_enemy_notice("敵状態: 捜索中。足音を抑えよう。", 2.6)
+			elif state_name == "巡回":
+				_queue_enemy_notice("敵状態: 巡回へ戻った。", 2.2)
+			last_enemy_state = state_name
+
+	if not has_visible:
+		last_enemy_visible = false
+
+func _update_objective_text() -> void:
+	if objective_label == null:
+		return
+
+	var controls_text := "操作: WASD移動 / Shift走る / E調べる / Qステルス / Escマウス解放"
+	if mobile_controls_enabled:
+		controls_text = "操作: 左下ドラッグ移動 / 右ドラッグ視点 / ボタンで走る・ステルス・使う"
+
+	if not game_started:
+		objective_label.text = "目的:\n1) モードを選んで開始\n2) ブレーカー2個を復旧\n3) 文字3個を回収して出口端末を解除\n4) Eで脱出\n%s" % controls_text
+		return
+
+	if game_cleared:
+		if escape_sequence_running:
+			objective_label.text = "目的: 脱出シーケンス進行中..."
+		else:
+			objective_label.text = "目的: 脱出完了。タイトルに戻るか再挑戦できます。"
+		return
+
+	if onboarding_active:
+		objective_label.text = "チュートリアル進行中 (残り %d秒)\n1) ブレーカー2個を復旧\n2) 文字3個を回収\n3) 出口端末で解除して脱出\n%s" % [int(ceil(onboarding_timer)), controls_text]
+		return
+
+	if not _is_power_restored():
+		objective_label.text = "現在の目的: ブレーカーを復旧する (%d/%d)\nヒント: 近づいて E で起動\n%s" % [_power_fuse_active_count(), POWER_FUSE_REQUIRED, controls_text]
+		return
+
+	if collected_letters.size() < 3:
+		objective_label.text = "現在の目的: 文字を集める (%d/3)\nヒント: 文字の近くで E、危険ならロッカーに退避\n%s" % [collected_letters.size(), controls_text]
+		return
+
+	if not terminal_unlocked:
+		objective_label.text = "現在の目的: 出口端末でコード解除\nヒント: 端末の前で E、集めた3文字を入力\n%s" % controls_text
+		return
+
+	objective_label.text = "現在の目的: 出口端末から脱出する\nヒント: 端末前で E\n%s" % controls_text
 
 func _update_prompt_text() -> void:
 	if not game_started:
@@ -2165,12 +2365,22 @@ func _update_prompt_text() -> void:
 		prompt_label.text = "Eでロッカーに隠れる。"
 		return
 
-	var nearby_lure := _get_nearby_lure_spot()
-	if nearby_lure != null and lure_charges > 0:
-		if lure_cooldown_timer > 0.0:
-			prompt_label.text = "誘導ビーコンはクールダウン中..."
+	var nearby_stealth_spot_index := _get_nearby_stealth_spot_index()
+	if nearby_stealth_spot_index >= 0:
+		if stealth_charges >= stealth_capacity:
+			prompt_label.text = "ステルス所持が上限。Qで使ってから補給。"
 		else:
-			prompt_label.text = "Qで誘導ビーコンを作動。"
+			prompt_label.text = "Eでステルスカートリッジ取得。"
+		return
+
+	if stealth_active:
+		prompt_label.text = "ステルス発動中。今のうちに移動。"
+		return
+	if stealth_charges > 0:
+		if stealth_cooldown_timer > 0.0:
+			prompt_label.text = "ステルスはクールダウン中..."
+		else:
+			prompt_label.text = "Qで短時間ステルスを発動。"
 		return
 
 	var nearby_fuse := _get_nearby_power_fuse_index()
@@ -2265,7 +2475,7 @@ func _catch_limit_for_difficulty() -> int:
 	return maxi(1, int(settings.get("catches_limit", 5)))
 
 func _build_game_over_result_text(reason: String) -> String:
-	return "理由: %s\n時間: %s\n捕獲: %d / %d\n停電回数: %d\n掃討回数: %d\n封鎖回数: %d\n難易度: %s" % [
+	return "理由: %s\n時間: %s\n捕獲: %d / %d\n停電回数: %d\n掃討回数: %d\n封鎖回数: %d\n難易度: %s\n次の一手: %s" % [
 		reason,
 		_format_run_time(run_time_sec),
 		catch_count,
@@ -2273,7 +2483,8 @@ func _build_game_over_result_text(reason: String) -> String:
 		blackout_count,
 		security_sweep_count,
 		shutter_count,
-		_difficulty_label(selected_difficulty)
+		_difficulty_label(selected_difficulty),
+		_next_run_tip()
 	]
 
 func _show_result_panel(title: String, stats_text: String, allow_retry: bool) -> void:
@@ -2290,6 +2501,7 @@ func _show_result_panel(title: String, stats_text: String, allow_retry: bool) ->
 func _trigger_game_over(reason: String) -> void:
 	if game_cleared:
 		return
+	_complete_first_run_tutorial()
 	game_cleared = true
 	escape_sequence_running = false
 	code_entry_open = false
@@ -2327,6 +2539,7 @@ func _escape_game() -> void:
 	if game_cleared or escape_sequence_running:
 		return
 
+	_complete_first_run_tutorial()
 	game_cleared = true
 	escape_sequence_running = true
 	terminal_panel.visible = false
@@ -2338,6 +2551,7 @@ func _escape_game() -> void:
 	_set_security_sweep_active(false)
 	_set_shutter_active(false)
 	clear_label.text = "認証成功。出口ゲートを開放中..."
+	prompt_label.text = "最終シーケンス: 認証確定"
 	_set_enemy_target_hidden(true)
 	if patrol_enemy != null and patrol_enemy.has_method("set_enemy_active"):
 		patrol_enemy.call("set_enemy_active", false)
@@ -2346,6 +2560,7 @@ func _escape_game() -> void:
 	await _play_escape_sequence()
 
 func _play_escape_sequence() -> void:
+	prompt_label.text = "最終シーケンス: 警報停止を実行中..."
 	if is_instance_valid(exit_door_collision):
 		exit_door_collision.disabled = true
 
@@ -2355,6 +2570,7 @@ func _play_escape_sequence() -> void:
 		door_tween.tween_property(exit_door, "global_position", exit_door_open_target.global_position, 0.9)
 		await door_tween.finished
 
+	prompt_label.text = "最終シーケンス: 脱出口を開放"
 	clear_label.text = "脱出経路を確保。移動開始..."
 	if is_instance_valid(escape_walk_point):
 		var move_tween := create_tween()
@@ -2362,12 +2578,14 @@ func _play_escape_sequence() -> void:
 		move_tween.tween_property(player, "global_position", escape_walk_point.global_position, 1.4)
 		await move_tween.finished
 
+	prompt_label.text = "最終シーケンス: 退避中..."
 	clear_label.text = "施設からの脱出に成功。"
 	if escape_fade_rect != null:
 		var fade_tween := create_tween()
 		fade_tween.tween_property(escape_fade_rect, "modulate:a", 1.0, 1.3)
 		await fade_tween.finished
 	clear_label.text = "脱出完了。プロトタイプクリア。"
+	prompt_label.text = "最終シーケンス: 完了"
 	var result_text := _build_clear_result_text()
 	_show_result_panel("ゲームクリア", result_text, true)
 	escape_sequence_running = false
@@ -2382,14 +2600,59 @@ func _setup_japanese_font_support() -> void:
 
 	ui_theme_jp = Theme.new()
 	ui_theme_jp.set_default_font(ui_font_jp)
-	ui_theme_jp.set_default_font_size(18)
+	ui_font_size = 18
+	if OS.has_feature("web"):
+		ui_font_size = 24
+	elif mobile_controls_enabled:
+		ui_font_size = 20
+	ui_theme_jp.set_default_font_size(ui_font_size)
 
 	# Web でも日本語が崩れにくいよう、フォントフォールバックを明示する。
 	ThemeDB.fallback_font = ui_font_jp
-	ThemeDB.fallback_font_size = 18
+	ThemeDB.fallback_font_size = ui_font_size
 	if ui_root != null:
 		ui_root.theme = ui_theme_jp
 		_apply_japanese_font_to_controls(ui_root)
+
+func _configure_ui_layout_for_platform() -> void:
+	if ui_root == null:
+		return
+
+	var web_mode := OS.has_feature("web")
+	var header_width := 1280.0
+	var line_height := 34.0
+	if web_mode:
+		header_width = 1560.0
+		line_height = 46.0
+	elif mobile_controls_enabled:
+		header_width = 1400.0
+		line_height = 40.0
+
+	if status_label != null:
+		status_label.position = Vector2(16, 10)
+		status_label.size = Vector2(header_width, line_height)
+		status_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	if prompt_label != null:
+		prompt_label.position = Vector2(16, 10 + line_height)
+		prompt_label.size = Vector2(header_width, line_height)
+		prompt_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	if clear_label != null:
+		clear_label.position = Vector2(16, 10 + line_height * 2.0)
+		clear_label.size = Vector2(header_width, line_height)
+		clear_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	if objective_label != null:
+		objective_label.position = Vector2(16, 18 + line_height * 3.0)
+		objective_label.size = Vector2(header_width, 160 if web_mode else 136)
+		objective_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	if enemy_notice_label != null:
+		enemy_notice_label.position = Vector2(980 if web_mode else 820, 12)
+		enemy_notice_label.size = Vector2(560 if web_mode else 420, line_height * 1.2)
+		enemy_notice_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+		enemy_notice_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+
+	if terminal_panel != null and web_mode:
+		terminal_panel.position = Vector2(16, 220)
+		terminal_panel.custom_minimum_size = Vector2(560, 0)
 
 func _apply_japanese_font_to_controls(root: Control) -> void:
 	if root == null or ui_font_jp == null:
@@ -2452,9 +2715,24 @@ func _build_ui() -> void:
 	clear_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	ui_root.add_child(clear_label)
 
+	objective_label = Label.new()
+	objective_label.position = Vector2(16, 96)
+	objective_label.size = Vector2(1100, 120)
+	objective_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	objective_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	ui_root.add_child(objective_label)
+
+	enemy_notice_label = Label.new()
+	enemy_notice_label.position = Vector2(820, 12)
+	enemy_notice_label.size = Vector2(420, 34)
+	enemy_notice_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	enemy_notice_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	enemy_notice_label.text = ""
+	ui_root.add_child(enemy_notice_label)
+
 	terminal_panel = PanelContainer.new()
 	terminal_panel.visible = false
-	terminal_panel.position = Vector2(16, 112)
+	terminal_panel.position = Vector2(16, 212)
 	terminal_panel.custom_minimum_size = Vector2(420, 0)
 	terminal_panel.mouse_filter = Control.MOUSE_FILTER_STOP
 	ui_root.add_child(terminal_panel)
@@ -2532,9 +2810,9 @@ func _build_mode_panel() -> void:
 	mode_panel.anchor_right = 0.5
 	mode_panel.anchor_bottom = 0.5
 	mode_panel.offset_left = -190
-	mode_panel.offset_top = -210
+	mode_panel.offset_top = -250
 	mode_panel.offset_right = 190
-	mode_panel.offset_bottom = 210
+	mode_panel.offset_bottom = 250
 	mode_panel.mouse_filter = Control.MOUSE_FILTER_STOP
 	ui_root.add_child(mode_panel)
 
@@ -2574,9 +2852,14 @@ func _build_mode_panel() -> void:
 	content.add_child(mode_info_label)
 
 	fixed_mode_button = Button.new()
-	fixed_mode_button.text = "固定レイアウト"
+	fixed_mode_button.text = "固定レイアウト（チュートリアル）"
 	fixed_mode_button.pressed.connect(_on_select_fixed_mode)
 	content.add_child(fixed_mode_button)
+
+	complex_mode_button = Button.new()
+	complex_mode_button.text = "固定レイアウト（複雑）"
+	complex_mode_button.pressed.connect(_on_select_complex_mode)
+	content.add_child(complex_mode_button)
 
 	random_mode_button = Button.new()
 	random_mode_button.text = "ランダムレイアウト"
@@ -2637,12 +2920,14 @@ func _on_design_selected(index: int) -> void:
 func _refresh_mode_info_text() -> void:
 	if mode_info_label == null:
 		return
-	var fixed_best := _best_time_text_for(selected_difficulty, false)
-	var random_best := _best_time_text_for(selected_difficulty, true)
-	mode_info_label.text = "目標: ブレーカー2個を復旧 -> 文字3個を回収 -> 端末解除。\n電源復旧後は 停電 / 掃討 / シャッター封鎖 が発生。コードを2回間違えると端末ロック。\nデザイン: %s\n捕獲上限: %d\nベスト(固定): %s  |  ベスト(ランダム): %s" % [
+	var fixed_tutorial_best := _best_time_text_for(selected_difficulty, "fixed_tutorial")
+	var fixed_complex_best := _best_time_text_for(selected_difficulty, "fixed_complex")
+	var random_best := _best_time_text_for(selected_difficulty, "random")
+	mode_info_label.text = "固定(チュートリアル): 導線重視で学習向け\n固定(複雑): 分岐と迂回が多い本番向け\nデザイン: %s\n捕獲上限: %d\nベスト(固定-チュートリアル): %s\nベスト(固定-複雑): %s\nベスト(ランダム): %s" % [
 		_design_style_label(selected_design_style),
 		_catch_limit_for_difficulty(),
-		fixed_best,
+		fixed_tutorial_best,
+		fixed_complex_best,
 		random_best
 	]
 
@@ -2661,31 +2946,40 @@ func _selected_difficulty_settings() -> Dictionary:
 		return DIFFICULTY_SETTINGS[selected_difficulty]
 	return DIFFICULTY_SETTINGS["NORMAL"]
 
-func _run_record_key(mode_name: String, random_layout: bool) -> String:
-	var layout_name := "random" if random_layout else "fixed"
-	return "%s_%s" % [mode_name, layout_name]
+func _current_layout_record_id() -> String:
+	if current_layout_random:
+		return "random"
+	if current_layout_complex:
+		return "fixed_complex"
+	return "fixed_tutorial"
 
-func _best_time_for(mode_name: String, random_layout: bool) -> float:
-	var key := _run_record_key(mode_name, random_layout)
+func _run_record_key(mode_name: String, layout_id: String) -> String:
+	return "%s_%s" % [mode_name, layout_id]
+
+func _best_time_for(mode_name: String, layout_id: String) -> float:
+	var key := _run_record_key(mode_name, layout_id)
 	if not best_time_by_mode.has(key):
 		return -1.0
 	return float(best_time_by_mode[key])
 
-func _best_time_text_for(mode_name: String, random_layout: bool) -> String:
-	return _format_run_time(_best_time_for(mode_name, random_layout))
+func _best_time_text_for(mode_name: String, layout_id: String) -> String:
+	return _format_run_time(_best_time_for(mode_name, layout_id))
 
 func _load_run_records() -> void:
 	best_time_by_mode.clear()
+	first_run_tutorial_seen = false
 	var config := ConfigFile.new()
 	if config.load(RUN_RECORD_CONFIG_PATH) != OK:
 		return
 	var value: Variant = config.get_value("records", "best_time_by_mode", {})
 	if value is Dictionary:
 		best_time_by_mode = (value as Dictionary).duplicate(true)
+	first_run_tutorial_seen = bool(config.get_value("records", "first_run_tutorial_seen", false))
 
 func _save_run_records() -> void:
 	var config := ConfigFile.new()
 	config.set_value("records", "best_time_by_mode", best_time_by_mode)
+	config.set_value("records", "first_run_tutorial_seen", first_run_tutorial_seen)
 	config.save(RUN_RECORD_CONFIG_PATH)
 
 func _format_run_time(seconds: float) -> String:
@@ -2717,17 +3011,20 @@ func _compute_run_rank() -> String:
 
 func _build_clear_result_text() -> String:
 	var rank := _compute_run_rank()
-	var key := _run_record_key(selected_difficulty, current_layout_random)
-	var previous_best := _best_time_for(selected_difficulty, current_layout_random)
+	var layout_id := _current_layout_record_id()
+	var key := _run_record_key(selected_difficulty, layout_id)
+	var previous_best := _best_time_for(selected_difficulty, layout_id)
 	var is_new_record := previous_best < 0.0 or run_time_sec < previous_best
 	if is_new_record:
 		best_time_by_mode[key] = run_time_sec
 		_save_run_records()
 
-	var layout_name := "ランダム" if current_layout_random else "固定"
-	var best_text := _best_time_text_for(selected_difficulty, current_layout_random)
+	var layout_name := "ランダム"
+	if not current_layout_random:
+		layout_name = "固定(複雑)" if current_layout_complex else "固定(チュートリアル)"
+	var best_text := _best_time_text_for(selected_difficulty, layout_id)
 	var record_text := "ベスト: %s%s" % [best_text, " (更新)" if is_new_record else ""]
-	return "ランク: %s\n時間: %s\n捕獲回数: %d\n停電回数: %d\n掃討回数: %d\n封鎖回数: %d\n難易度: %s (%s)\nデザイン: %s\n%s" % [
+	return "ランク: %s\n時間: %s\n捕獲回数: %d\n停電回数: %d\n掃討回数: %d\n封鎖回数: %d\n難易度: %s (%s)\nデザイン: %s\n%s\n次の目標: %s" % [
 		rank,
 		_format_run_time(run_time_sec),
 		catch_count,
@@ -2737,8 +3034,20 @@ func _build_clear_result_text() -> String:
 		_difficulty_label(selected_difficulty),
 		layout_name,
 		_design_style_label(selected_design_style),
-		record_text
+		record_text,
+		_next_run_tip()
 	]
+
+func _next_run_tip() -> String:
+	if catch_count >= _catch_limit_for_difficulty() - 1:
+		return "敵に見られたら深追いせず、いったん視線を切ってから行動する。"
+	if not _is_power_restored():
+		return "開幕は最短でブレーカー2個を優先して復旧する。"
+	if collected_letters.size() < 3:
+		return "文字2個目までは探索、2個目取得後は出口側へ寄りながら回収する。"
+	if not terminal_unlocked:
+		return "端末前で慌てないよう、入力前に周囲確認してから操作する。"
+	return "次は捕獲回数を減らしてAランク以上を狙う。"
 
 func _build_mobile_controls() -> void:
 	mobile_controls_root = Control.new()
@@ -2777,7 +3086,7 @@ func _build_mobile_controls() -> void:
 	mobile_controls_root.add_child(mobile_run_button)
 
 	mobile_lure_button = Button.new()
-	mobile_lure_button.text = "誘導"
+	mobile_lure_button.text = "ステルス"
 	mobile_lure_button.focus_mode = Control.FOCUS_NONE
 	mobile_lure_button.mouse_filter = Control.MOUSE_FILTER_STOP
 	mobile_lure_button.anchor_left = 1.0
@@ -2822,7 +3131,7 @@ func _on_mobile_run_button_up() -> void:
 func _on_mobile_lure_pressed() -> void:
 	_request_audio_unlock()
 	if game_started:
-		_try_trigger_lure()
+		_try_use_stealth()
 
 func _set_mobile_run_pressed(pressed: bool) -> void:
 	if player.has_method("set_mobile_run_pressed"):
@@ -2863,12 +3172,14 @@ func _update_mobile_lure_button() -> void:
 		return
 
 	var can_use_lure := game_started and not game_cleared and not code_entry_open and not escape_sequence_running and not is_player_hidden
-	can_use_lure = can_use_lure and lure_charges > 0 and lure_cooldown_timer <= 0.0
+	can_use_lure = can_use_lure and stealth_charges > 0 and stealth_cooldown_timer <= 0.0 and not stealth_active
 	mobile_lure_button.disabled = not can_use_lure
-	if lure_cooldown_timer > 0.0:
-		mobile_lure_button.text = "誘導..."
+	if stealth_active:
+		mobile_lure_button.text = "ステルス中"
+	elif stealth_cooldown_timer > 0.0:
+		mobile_lure_button.text = "ステルス..."
 	else:
-		mobile_lure_button.text = "誘導"
+		mobile_lure_button.text = "ステルス"
 
 func _on_code_submitted(text: String) -> void:
 	if terminal_lockout_timer > 0.0:
@@ -3245,7 +3556,7 @@ func _hide_in_locker(locker_index: int) -> void:
 	hidden_locker_index = locker_index
 	player.global_position = locker_hide_points[locker_index].global_position
 	player.velocity = Vector3.ZERO
-	_set_enemy_target_hidden(true)
+	_refresh_enemy_hidden_state()
 	_set_player_controls(true)
 	_set_player_movement_enabled(false)
 	if mobile_controls_enabled:
@@ -3266,7 +3577,7 @@ func _leave_locker() -> void:
 	if previous_index >= 0 and previous_index < locker_exit_points.size():
 		player.global_position = locker_exit_points[previous_index].global_position
 	player.velocity = Vector3.ZERO
-	_set_enemy_target_hidden(false)
+	_refresh_enemy_hidden_state()
 	_set_player_controls(true)
 	_set_player_movement_enabled(true)
 	if not game_cleared and not code_entry_open:
@@ -3277,47 +3588,76 @@ func _leave_locker() -> void:
 	clear_label.text = "ロッカーから出た。"
 	_update_status_text()
 
-func _get_nearby_lure_spot() -> Marker3D:
-	var nearest: Marker3D = null
-	var nearest_distance := LURE_INTERACT_DISTANCE
-	for marker in lure_spot_markers:
+func _get_nearby_stealth_spot_index() -> int:
+	var nearest_index := -1
+	var nearest_distance := STEALTH_PICKUP_DISTANCE
+	for index in stealth_spot_markers.size():
+		if index >= stealth_spot_available.size() or not stealth_spot_available[index]:
+			continue
+		var marker := stealth_spot_markers[index]
 		if not is_instance_valid(marker):
 			continue
 		var distance := player.global_position.distance_to(marker.global_position)
 		if distance <= nearest_distance:
-			nearest = marker
+			nearest_index = index
 			nearest_distance = distance
-	return nearest
+	return nearest_index
 
-func _try_trigger_lure() -> bool:
+func _collect_stealth_item(spot_index: int) -> void:
+	if spot_index < 0 or spot_index >= stealth_spot_markers.size():
+		return
+	if spot_index >= stealth_spot_available.size():
+		return
+	if not stealth_spot_available[spot_index]:
+		return
+	if stealth_charges >= stealth_capacity:
+		clear_label.text = "ステルス所持が上限。先に使ってから補給しよう。"
+		return
+
+	stealth_spot_available[spot_index] = false
+	stealth_charges += 1
+	clear_label.text = "ステルスカートリッジを取得。所持 %d/%d" % [stealth_charges, stealth_capacity]
+	_update_status_text()
+
+func _try_use_stealth() -> bool:
 	if not game_started or game_cleared:
 		return false
 	if code_entry_open or escape_sequence_running:
 		return false
 	if is_player_hidden:
 		return false
-	if lure_charges <= 0:
-		clear_label.text = "誘導チャージが残っていない。"
+	if stealth_active:
+		clear_label.text = "すでにステルス発動中。"
 		return false
-	if lure_cooldown_timer > 0.0:
-		clear_label.text = "誘導ビーコンはクールダウン中..."
+	if stealth_charges <= 0:
+		clear_label.text = "ステルスアイテムを持っていない。補給地点でE。"
+		return false
+	if stealth_cooldown_timer > 0.0:
+		clear_label.text = "ステルスはクールダウン中..."
 		return false
 
-	var lure_marker := _get_nearby_lure_spot()
-	if lure_marker == null:
-		return false
-
-	lure_charges -= 1
-	lure_cooldown_timer = LURE_COOLDOWN
-	clear_label.text = "誘導ビーコンを作動。"
-
-	if patrol_enemy != null and patrol_enemy.has_method("investigate_sound"):
-		patrol_enemy.call("investigate_sound", lure_marker.global_position, 1.0)
+	stealth_charges -= 1
+	stealth_active = true
+	stealth_timer = STEALTH_DURATION
+	stealth_cooldown_timer = STEALTH_COOLDOWN
+	_refresh_enemy_hidden_state()
+	clear_label.text = "ステルス発動。%0.1f秒だけ見失わせる。" % STEALTH_DURATION
+	_queue_enemy_notice("能力: ステルス発動", 2.2)
+	_update_status_text()
 	return true
 
-func _update_lure_cooldown(delta: float) -> void:
-	if lure_cooldown_timer > 0.0:
-		lure_cooldown_timer = maxf(0.0, lure_cooldown_timer - delta)
+func _update_stealth_state(delta: float) -> void:
+	if stealth_cooldown_timer > 0.0:
+		stealth_cooldown_timer = maxf(0.0, stealth_cooldown_timer - delta)
+	if not stealth_active:
+		return
+
+	stealth_timer = maxf(0.0, stealth_timer - delta)
+	if stealth_timer <= 0.0:
+		stealth_active = false
+		_refresh_enemy_hidden_state()
+		clear_label.text = "ステルス終了。"
+		_queue_enemy_notice("能力: ステルス終了", 1.8)
 
 func _update_hidden_locker_risk() -> void:
 	if not is_player_hidden:
@@ -3325,7 +3665,10 @@ func _update_hidden_locker_risk() -> void:
 	if hidden_locker_index < 0 or hidden_locker_index >= locker_hide_points.size():
 		return
 	# In this prototype, lockers are a full concealment state.
-	_set_enemy_target_hidden(true)
+	_refresh_enemy_hidden_state()
+
+func _refresh_enemy_hidden_state() -> void:
+	_set_enemy_target_hidden(is_player_hidden or stealth_active)
 
 func _on_return_to_title_pressed() -> void:
 	_return_to_title()
@@ -3351,7 +3694,7 @@ func _restart_current_run() -> void:
 		escape_fade_rect.modulate.a = 0.0
 	_set_player_controls(false)
 	_set_player_movement_enabled(false)
-	_start_game(current_layout_random)
+	_start_game(current_layout_random, current_layout_complex)
 
 func _return_to_title() -> void:
 	if code_entry_open:
