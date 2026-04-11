@@ -30,6 +30,17 @@ const SHUTTER_DURATION_MIN: float = 10.0
 const SHUTTER_DURATION_MAX: float = 16.0
 const TERMINAL_ALARM_LOCKOUT: float = 14.0
 const RUN_RECORD_CONFIG_PATH: String = "user://run_records.cfg"
+const BUNDLED_JP_FONT: Font = preload("res://fonts/NotoSansJP-Regular.ttf")
+const UI_FONT_NAMES_JP: Array[String] = [
+	"Noto Sans CJK JP",
+	"Noto Sans JP",
+	"Hiragino Sans",
+	"Hiragino Kaku Gothic ProN",
+	"Yu Gothic UI",
+	"Meiryo",
+	"MS Gothic",
+	"sans-serif"
+]
 const DIFFICULTY_ORDER: Array[String] = ["CASUAL", "NORMAL", "HARD"]
 const DESIGN_STYLE_ORDER: Array[String] = ["CLASSIC", "HYBRID"]
 const DIFFICULTY_LABELS: Dictionary = {
@@ -62,7 +73,7 @@ const DIFFICULTY_SETTINGS: Dictionary = {
 		"enemy_speed_mult": 1.14,
 		"enemy_detection_mult": 1.12,
 		"enemy_learning_mult": 1.2,
-		"lure_bonus": -1,
+		"lure_bonus": - 1,
 		"catches_limit": 4
 	}
 }
@@ -171,11 +182,14 @@ var terminal_failed_attempts := 0
 var enemy_runtime_base_stats: Dictionary = {}
 var asset_base_info_cache: Dictionary = {}
 var passage_hint_root: Node3D
+var ui_font_jp: Font
+var ui_theme_jp: Theme
 
 func _ready() -> void:
 	randomize()
 	_build_audio()
 	_build_ui()
+	_setup_japanese_font_support()
 	_load_run_records()
 	_set_player_controls(false)
 	_show_mode_select()
@@ -299,6 +313,7 @@ func _start_game(use_random_layout: bool) -> void:
 		clear_label.text = "マップの初期化に失敗しました。"
 		return
 	_apply_abandoned_school_dressing()
+	_apply_japanese_font_to_world_labels()
 
 	game_started = true
 	mode_panel.visible = false
@@ -695,7 +710,7 @@ func _add_abandoned_school_props(parent: Node3D) -> void:
 		{"pos": Vector3(-13.5, 1.8, -19.42), "yaw": 0.0, "width": 6.2},
 		{"pos": Vector3(6.2, 1.8, -19.42), "yaw": 0.0, "width": 5.3},
 		{"pos": Vector3(19.42, 1.8, 6.5), "yaw": 90.0, "width": 5.4},
-		{"pos": Vector3(-19.42, 1.8, 11.0), "yaw": -90.0, "width": 4.8}
+		{"pos": Vector3(-19.42, 1.8, 11.0), "yaw": - 90.0, "width": 4.8}
 	]
 	for index in board_data.size():
 		var board: Dictionary = board_data[index]
@@ -2356,6 +2371,57 @@ func _play_escape_sequence() -> void:
 	var result_text := _build_clear_result_text()
 	_show_result_panel("ゲームクリア", result_text, true)
 	escape_sequence_running = false
+
+func _setup_japanese_font_support() -> void:
+	ui_font_jp = BUNDLED_JP_FONT
+
+	if ui_font_jp == null:
+		var system_font := SystemFont.new()
+		system_font.font_names = UI_FONT_NAMES_JP
+		ui_font_jp = system_font
+
+	ui_theme_jp = Theme.new()
+	ui_theme_jp.set_default_font(ui_font_jp)
+	ui_theme_jp.set_default_font_size(18)
+
+	# Web でも日本語が崩れにくいよう、フォントフォールバックを明示する。
+	ThemeDB.fallback_font = ui_font_jp
+	ThemeDB.fallback_font_size = 18
+	if ui_root != null:
+		ui_root.theme = ui_theme_jp
+		_apply_japanese_font_to_controls(ui_root)
+
+func _apply_japanese_font_to_controls(root: Control) -> void:
+	if root == null or ui_font_jp == null:
+		return
+
+	var node_stack: Array[Control] = [root]
+	while not node_stack.is_empty():
+		var current: Control = node_stack.pop_back()
+		current.add_theme_font_override("font", ui_font_jp)
+		if current is OptionButton:
+			var popup := (current as OptionButton).get_popup()
+			if popup != null:
+				popup.add_theme_font_override("font", ui_font_jp)
+
+		for child in current.get_children():
+			if child is Control:
+				node_stack.append(child)
+
+func _apply_japanese_font_to_world_labels() -> void:
+	if map_root == null or ui_font_jp == null:
+		return
+
+	var node_stack: Array[Node] = [map_root]
+	while not node_stack.is_empty():
+		var current: Node = node_stack.pop_back() as Node
+		if current is Label3D:
+			var label: Label3D = current as Label3D
+			label.font = ui_font_jp
+
+		for child in current.get_children():
+			if child is Node:
+				node_stack.append(child)
 
 func _build_ui() -> void:
 	var canvas := CanvasLayer.new()
