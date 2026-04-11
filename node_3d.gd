@@ -22,7 +22,7 @@ const AUDIO_NEAR_DISTANCE: float = 20.0
 const AUDIO_CLOSE_DISTANCE: float = 7.5
 const AUDIO_APPROACH_SPEED_REF: float = 4.8
 const AUDIO_UNLOCK_RETRY_INTERVAL: float = 0.45
-const POWER_FUSE_REQUIRED: int = 2
+const POWER_FUSE_REQUIRED: int = 3
 const POWER_FUSE_INTERACT_DISTANCE: float = 2.45
 const BLACKOUT_DURATION_MIN: float = 8.0
 const BLACKOUT_DURATION_MAX: float = 13.0
@@ -277,11 +277,6 @@ func _handle_interact_action() -> bool:
 		_hide_in_locker(locker_index)
 		return true
 
-	var pickup := _get_nearby_pickup()
-	if pickup != null:
-		_collect_pickup(pickup)
-		return true
-
 	var stealth_spot_index := _get_nearby_stealth_spot_index()
 	if stealth_spot_index >= 0:
 		_collect_stealth_item(stealth_spot_index)
@@ -294,21 +289,19 @@ func _handle_interact_action() -> bool:
 
 	if _is_player_near_terminal():
 		if not _is_power_restored():
-			clear_label.text = "端末はオフラインです。先に施設電源を復旧してください。"
+			clear_label.text = "端末はオフラインです。先にブレーカーを復旧してください。"
 			return true
-		if terminal_lockout_timer > 0.0:
-			clear_label.text = "端末ロック中: %s" % _format_run_time(terminal_lockout_timer)
+		if not terminal_unlocked:
+			terminal_unlocked = true
+			clear_label.text = "出口端末を起動しました。もう一度 E で脱出できます。"
+			_update_status_text()
+			if patrol_enemy != null and patrol_enemy.has_method("investigate_sound"):
+				patrol_enemy.call("investigate_sound", terminal_point.global_position, 0.7)
 			return true
-		if terminal_unlocked:
-			_escape_game()
-		elif collected_letters.size() == 3:
-			_open_terminal_panel()
-		else:
-			terminal_info_label.text = "先に3文字をすべて集めてください。"
+		_escape_game()
 		return true
 
 	return false
-
 func _show_mode_select() -> void:
 	game_started = false
 	mode_panel.visible = true
@@ -319,7 +312,7 @@ func _show_mode_select() -> void:
 	if design_option != null:
 		design_option.selected = max(0, DESIGN_STYLE_ORDER.find(selected_design_style))
 	_refresh_mode_info_text()
-	status_label.text = "チュートリアル固定 / 複雑固定 / ランダム を選んでください。"
+	status_label.text = "まずステージを選択してください。"
 	prompt_label.text = ""
 	clear_label.text = ""
 	_update_objective_text()
@@ -348,7 +341,7 @@ func _start_game(use_random_layout: bool, use_complex_fixed_layout: bool = false
 	current_layout_complex = use_complex_fixed_layout and not use_random_layout
 	_prepare_map(use_random_layout, current_layout_complex)
 	if not _resolve_map_nodes():
-		clear_label.text = "マップの初期化に失敗しました。"
+		clear_label.text = "マップ初期化に失敗しました。"
 		return
 	_apply_abandoned_school_dressing()
 	_apply_japanese_font_to_world_labels()
@@ -369,7 +362,6 @@ func _start_game(use_random_layout: bool, use_complex_fixed_layout: bool = false
 		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 	_set_mobile_controls_visible(mobile_controls_enabled)
 
-	_spawn_code_letters()
 	_spawn_enemy()
 	_set_enemy_target_hidden(false)
 	_apply_selected_difficulty_to_session()
@@ -377,13 +369,12 @@ func _start_game(use_random_layout: bool, use_complex_fixed_layout: bool = false
 	_setup_blackout_system()
 	_setup_security_sweep_system()
 	_setup_shutter_system()
-	clear_label.text = "電源を復旧し、3文字を集めて脱出しよう。難易度: %s / デザイン: %s" % [
+	clear_label.text = "ブレーカーを3つ復旧し、出口端末を起動して脱出しよう。難易度: %s / デザイン: %s" % [
 		_difficulty_label(selected_difficulty),
 		_design_style_label(selected_design_style)
 	]
 	_update_status_text()
 	_update_objective_text()
-
 func _reset_runtime_state() -> void:
 	required_signature = ""
 	collected_letters.clear()
@@ -558,8 +549,6 @@ func _resolve_map_nodes() -> bool:
 
 	if start_spawn == null or terminal_point == null:
 		return false
-	if code_spot_markers.size() < 3:
-		return false
 	if enemy_patrol_markers.is_empty():
 		return false
 	return true
@@ -587,6 +576,7 @@ func _apply_abandoned_school_dressing() -> void:
 	_retheme_school_materials()
 	_restyle_landmark_labels()
 	_restyle_facility_lights()
+	_decorate_exit_terminal_area()
 	if selected_design_style == "HYBRID":
 		_apply_space_modular_redesign(school_dressing_root)
 		_build_gap_hint_markers(school_dressing_root)
@@ -689,10 +679,10 @@ func _restyle_landmark_labels() -> void:
 	var exit_sign := map_root.get_node_or_null("Landmarks/ExitTerminalArea/ExitSign") as Label3D
 	if exit_sign != null:
 		if selected_design_style == "HYBRID":
-			exit_sign.text = "エアロック"
+			exit_sign.text = "出口端末"
 			exit_sign.modulate = Color(0.92, 0.95, 1.0, 1.0)
 		else:
-			exit_sign.text = "正門"
+			exit_sign.text = "出口端末"
 			exit_sign.modulate = Color(0.95, 0.78, 0.7, 1.0)
 
 	var locker_root := map_root.get_node_or_null("Landmarks/HideSpots")
@@ -759,6 +749,45 @@ func _restyle_facility_lights() -> void:
 			sun.light_color = Color(0.54, 0.62, 0.66, 1.0)
 			sun.light_energy = 0.26
 
+func _decorate_exit_terminal_area() -> void:
+	if map_root == null or school_dressing_root == null or terminal_point == null:
+		return
+
+	var marker_root := Node3D.new()
+	marker_root.name = "ExitTerminalMarker"
+	school_dressing_root.add_child(marker_root)
+	marker_root.global_position = terminal_point.global_position
+
+	var accent := _make_school_material(Color(0.95, 0.53, 0.16, 1.0), 0.2, 0.15, Color(1.0, 0.52, 0.14, 1.0), 1.7)
+	if selected_design_style == "HYBRID":
+		accent = _make_school_material(Color(0.22, 0.74, 0.95, 1.0), 0.2, 0.2, Color(0.1, 0.8, 1.0, 1.0), 2.0)
+
+	_add_prop_box(marker_root, "TerminalPadA", Vector3(0.0, 0.03, 1.4), Vector3(2.2, 0.06, 0.2), accent)
+	_add_prop_box(marker_root, "TerminalPadB", Vector3(0.0, 0.03, -1.4), Vector3(2.2, 0.06, 0.2), accent)
+	_add_prop_box(marker_root, "TerminalPadC", Vector3(1.4, 0.03, 0.0), Vector3(0.2, 0.06, 2.2), accent)
+	_add_prop_box(marker_root, "TerminalPadD", Vector3(-1.4, 0.03, 0.0), Vector3(0.2, 0.06, 2.2), accent)
+
+	_add_prop_box(marker_root, "BeaconPoleA", Vector3(1.25, 1.0, 0.0), Vector3(0.14, 2.0, 0.14), accent)
+	_add_prop_box(marker_root, "BeaconPoleB", Vector3(-1.25, 1.0, 0.0), Vector3(0.14, 2.0, 0.14), accent)
+
+	var terminal_marker_label := Label3D.new()
+	terminal_marker_label.name = "TerminalMarkerLabel"
+	terminal_marker_label.text = "出口端末"
+	terminal_marker_label.position = Vector3(0.0, 2.35, 0.0)
+	terminal_marker_label.modulate = Color(1, 0.96, 0.86, 1)
+	if selected_design_style == "HYBRID":
+		terminal_marker_label.modulate = Color(0.84, 0.96, 1.0, 1.0)
+	marker_root.add_child(terminal_marker_label)
+
+	var terminal_light := OmniLight3D.new()
+	terminal_light.name = "TerminalMarkerLight"
+	terminal_light.position = Vector3(0.0, 1.8, 0.0)
+	terminal_light.omni_range = 8.5
+	terminal_light.light_energy = 0.65
+	terminal_light.light_color = Color(1.0, 0.62, 0.34, 1.0)
+	if selected_design_style == "HYBRID":
+		terminal_light.light_color = Color(0.4, 0.88, 1.0, 1.0)
+	marker_root.add_child(terminal_light)
 func _add_abandoned_school_props(parent: Node3D) -> void:
 	var chalkboard_material := _make_school_material(Color(0.07, 0.14, 0.11, 1.0), 0.95)
 	var board_frame_material := _make_school_material(Color(0.25, 0.22, 0.17, 1.0), 0.86)
@@ -2171,25 +2200,16 @@ func _update_status_text() -> void:
 	if not game_started:
 		return
 
-	var letters_text := "- - -"
-	if collected_letters.size() > 0:
-		letters_text = " ".join(collected_letters)
-	var terminal_state := "解除済み" if terminal_unlocked else "ロック中"
+	var terminal_state := "起動済み" if terminal_unlocked else "未起動"
 	var power_state := "%d/%d" % [_power_fuse_active_count(), POWER_FUSE_REQUIRED]
-	var lockout_state := "-"
-	if terminal_lockout_timer > 0.0:
-		lockout_state = _format_run_time(terminal_lockout_timer)
 	var stealth_state_text := "%d/%d" % [stealth_charges, stealth_capacity]
 	if stealth_active:
-		stealth_state_text = "%s(発動中)" % stealth_state_text
+		stealth_state_text = "%s(使用中)" % stealth_state_text
 	elif stealth_cooldown_timer > 0.0:
 		stealth_state_text = "%s(CT:%ds)" % [stealth_state_text, int(ceil(stealth_cooldown_timer))]
-	status_label.text = "進行: 文字 %s (%d/3) | 電源 %s | 端末 %s | ロック %s | ステルス %s | 時間 %s | 捕獲 %d/%d | 難易度 %s" % [
-		letters_text,
-		collected_letters.size(),
+	status_label.text = "進行: ブレーカー %s | 端末 %s | ステルス %s | 時間 %s | 捕獲 %d/%d | 難易度 %s" % [
 		power_state,
 		terminal_state,
-		lockout_state,
 		stealth_state_text,
 		_format_run_time(run_time_sec),
 		catch_count,
@@ -2198,7 +2218,6 @@ func _update_status_text() -> void:
 	]
 	_update_objective_text()
 	_update_mobile_lure_button()
-
 func _update_onboarding_flow(delta: float) -> void:
 	if not onboarding_active:
 		return
@@ -2257,7 +2276,7 @@ func _update_finale_pressure(delta: float) -> void:
 		finale_pressure_active = false
 		return
 
-	if not finale_pressure_triggered and _is_power_restored() and collected_letters.size() >= 2 and not terminal_unlocked:
+	if not finale_pressure_triggered and _is_power_restored() and not terminal_unlocked:
 		_trigger_finale_pressure()
 
 	if not finale_pressure_active:
@@ -2308,12 +2327,12 @@ func _update_objective_text() -> void:
 	if objective_label == null:
 		return
 
-	var controls_text := "操作: WASD移動 / Shift走る / E調べる / Qステルス / Escマウス解放"
+	var controls_text := "操作: WASD移動 / Shift走る / E調べる / Qステルス / Escマウス解除"
 	if mobile_controls_enabled:
-		controls_text = "操作: 左下ドラッグ移動 / 右ドラッグ視点 / ボタンで走る・ステルス・使う"
+		controls_text = "操作: 左下ドラッグ移動 / 右下ドラッグ視点 / ボタンで走る・ステルス・調べる"
 
 	if not game_started:
-		objective_label.text = "目的:\n1) モードを選んで開始\n2) ブレーカー2個を復旧\n3) 文字3個を回収して出口端末を解除\n4) Eで脱出\n%s" % controls_text
+		objective_label.text = "目的:\n1) モードを選んで開始\n2) ブレーカー3個を復旧\n3) 出口端末を起動\n4) Eで脱出\n%s" % controls_text
 		return
 
 	if game_cleared:
@@ -2324,23 +2343,18 @@ func _update_objective_text() -> void:
 		return
 
 	if onboarding_active:
-		objective_label.text = "チュートリアル進行中 (残り %d秒)\n1) ブレーカー2個を復旧\n2) 文字3個を回収\n3) 出口端末で解除して脱出\n%s" % [int(ceil(onboarding_timer)), controls_text]
+		objective_label.text = "チュートリアル進行中 (残り %d秒)\n1) ブレーカー3個を復旧\n2) 出口端末を起動\n3) 端末前で E で脱出\n%s" % [int(ceil(onboarding_timer)), controls_text]
 		return
 
 	if not _is_power_restored():
 		objective_label.text = "現在の目的: ブレーカーを復旧する (%d/%d)\nヒント: 近づいて E で起動\n%s" % [_power_fuse_active_count(), POWER_FUSE_REQUIRED, controls_text]
 		return
 
-	if collected_letters.size() < 3:
-		objective_label.text = "現在の目的: 文字を集める (%d/3)\nヒント: 文字の近くで E、危険ならロッカーに退避\n%s" % [collected_letters.size(), controls_text]
-		return
-
 	if not terminal_unlocked:
-		objective_label.text = "現在の目的: 出口端末でコード解除\nヒント: 端末の前で E、集めた3文字を入力\n%s" % controls_text
+		objective_label.text = "現在の目的: 出口端末を起動する\nヒント: 端末の前で E\n%s" % controls_text
 		return
 
-	objective_label.text = "現在の目的: 出口端末から脱出する\nヒント: 端末前で E\n%s" % controls_text
-
+	objective_label.text = "現在の目的: 出口から脱出する\nヒント: 端末前で E\n%s" % controls_text
 func _update_prompt_text() -> void:
 	if not game_started:
 		return
@@ -2353,11 +2367,11 @@ func _update_prompt_text() -> void:
 		return
 
 	if is_player_hidden:
-		prompt_label.text = "ロッカー内。視点を動かせます。Eで出る。"
+		prompt_label.text = "ロッカー内。視点を動かせます。E で出る。"
 		return
 
 	if code_entry_open:
-		prompt_label.text = "コード入力してエンター。エスケープで閉じる。"
+		prompt_label.text = "端末操作中。Esc で閉じる。"
 		return
 
 	var locker_index := _get_nearby_locker_index()
@@ -2368,19 +2382,19 @@ func _update_prompt_text() -> void:
 	var nearby_stealth_spot_index := _get_nearby_stealth_spot_index()
 	if nearby_stealth_spot_index >= 0:
 		if stealth_charges >= stealth_capacity:
-			prompt_label.text = "ステルス所持が上限。Qで使ってから補給。"
+			prompt_label.text = "ステルス在庫は最大。使ってから補給。"
 		else:
-			prompt_label.text = "Eでステルスカートリッジ取得。"
+			prompt_label.text = "Eでステルスを補給。"
 		return
 
 	if stealth_active:
-		prompt_label.text = "ステルス発動中。今のうちに移動。"
+		prompt_label.text = "ステルス使用中。足音と視認を抑制。"
 		return
 	if stealth_charges > 0:
 		if stealth_cooldown_timer > 0.0:
 			prompt_label.text = "ステルスはクールダウン中..."
 		else:
-			prompt_label.text = "Qで短時間ステルスを発動。"
+			prompt_label.text = "Qで一定時間ステルスを発動。"
 		return
 
 	var nearby_fuse := _get_nearby_power_fuse_index()
@@ -2388,28 +2402,17 @@ func _update_prompt_text() -> void:
 		prompt_label.text = "Eでブレーカーを復旧。"
 		return
 
-	var nearby_pickup := _get_nearby_pickup()
-	if nearby_pickup != null:
-		prompt_label.text = "Eで文字を回収。"
-		return
-
 	if _is_player_near_terminal():
 		if not _is_power_restored():
-			prompt_label.text = "施設電源を復旧 (%d/%d)。" % [_power_fuse_active_count(), POWER_FUSE_REQUIRED]
+			prompt_label.text = "ブレーカーを復旧 (%d/%d)" % [_power_fuse_active_count(), POWER_FUSE_REQUIRED]
 			return
-		if terminal_lockout_timer > 0.0:
-			prompt_label.text = "端末アラームロック: %s" % _format_run_time(terminal_lockout_timer)
-			return
-		if terminal_unlocked:
-			prompt_label.text = "Eで脱出する。"
-		elif collected_letters.size() < 3:
-			prompt_label.text = "先に3文字を集める。"
+		if not terminal_unlocked:
+			prompt_label.text = "Eで出口端末を起動。"
 		else:
-			prompt_label.text = "Eで出口端末を使う。"
+			prompt_label.text = "Eで脱出する。"
 		return
 
 	prompt_label.text = ""
-
 func _open_terminal_panel() -> void:
 	if not _is_power_restored():
 		terminal_info_label.text = "端末オフライン。ブレーカーを復旧してください。"
@@ -2444,7 +2447,7 @@ func _on_player_caught() -> void:
 		return
 	catch_count += 1
 	if catch_count >= _catch_limit_for_difficulty():
-		_trigger_game_over("巡回者に追い詰められた。")
+		_trigger_game_over("巡回者に捕まりすぎた。")
 		return
 
 	if is_player_hidden:
@@ -2456,11 +2459,11 @@ func _on_player_caught() -> void:
 	if patrol_enemy != null and patrol_enemy.has_method("notify_player_caught"):
 		patrol_enemy.call("notify_player_caught")
 
-	var lost_letter := _drop_one_collected_letter()
-	if lost_letter == "":
-		clear_label.text = "巡回者に捕まった。スタート地点へ戻された。"
+	if stealth_charges > 0:
+		stealth_charges -= 1
+		clear_label.text = "巡回者に捕まった。ステルス在庫を1つ失いました。"
 	else:
-		clear_label.text = "巡回者に捕まった。失った文字: %s" % lost_letter
+		clear_label.text = "巡回者に捕まった。開始地点に戻されました。"
 
 	if player.has_method("reset_to"):
 		player.call("reset_to", start_spawn.global_position, 180.0)
@@ -2469,7 +2472,7 @@ func _on_player_caught() -> void:
 		player.velocity = Vector3.ZERO
 
 	_move_enemy_spawn_to_exit_if_needed()
-
+	_update_status_text()
 func _catch_limit_for_difficulty() -> int:
 	var settings := _selected_difficulty_settings()
 	return maxi(1, int(settings.get("catches_limit", 5)))
@@ -2851,20 +2854,70 @@ func _build_mode_panel() -> void:
 	mode_info_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	content.add_child(mode_info_label)
 
+	var stage_select_title := Label.new()
+	stage_select_title.text = "ステージ選択（ここを押す）"
+	stage_select_title.add_theme_color_override("font_color", Color(1.0, 0.93, 0.55, 1.0))
+	content.add_child(stage_select_title)
+
 	fixed_mode_button = Button.new()
-	fixed_mode_button.text = "固定レイアウト（チュートリアル）"
+	fixed_mode_button.text = "固定(練習)"
 	fixed_mode_button.pressed.connect(_on_select_fixed_mode)
+	_apply_mode_button_style(
+		fixed_mode_button,
+		Color(0.18, 0.48, 0.33, 0.98),
+		Color(0.58, 0.9, 0.72, 1.0)
+	)
 	content.add_child(fixed_mode_button)
 
 	complex_mode_button = Button.new()
-	complex_mode_button.text = "固定レイアウト（複雑）"
+	complex_mode_button.text = "固定(複雑)"
 	complex_mode_button.pressed.connect(_on_select_complex_mode)
+	_apply_mode_button_style(
+		complex_mode_button,
+		Color(0.42, 0.26, 0.12, 0.98),
+		Color(0.97, 0.73, 0.43, 1.0)
+	)
 	content.add_child(complex_mode_button)
 
 	random_mode_button = Button.new()
 	random_mode_button.text = "ランダムレイアウト"
 	random_mode_button.pressed.connect(_on_select_random_mode)
+	_apply_mode_button_style(
+		random_mode_button,
+		Color(0.13, 0.3, 0.47, 0.98),
+		Color(0.5, 0.82, 1.0, 1.0)
+	)
 	content.add_child(random_mode_button)
+
+func _apply_mode_button_style(button: Button, base_color: Color, accent_color: Color) -> void:
+	if button == null:
+		return
+
+	button.custom_minimum_size = Vector2(0.0, 54.0)
+	button.add_theme_color_override("font_color", Color(0.97, 0.99, 1.0, 1.0))
+	button.add_theme_color_override("font_hover_color", Color(1.0, 1.0, 1.0, 1.0))
+	button.add_theme_color_override("font_pressed_color", Color(1.0, 1.0, 1.0, 1.0))
+
+	var normal := StyleBoxFlat.new()
+	normal.bg_color = base_color
+	normal.border_color = accent_color
+	normal.set_border_width_all(2)
+	normal.set_corner_radius_all(8)
+	button.add_theme_stylebox_override("normal", normal)
+
+	var hover := StyleBoxFlat.new()
+	hover.bg_color = base_color.lightened(0.08)
+	hover.border_color = accent_color.lightened(0.12)
+	hover.set_border_width_all(2)
+	hover.set_corner_radius_all(8)
+	button.add_theme_stylebox_override("hover", hover)
+
+	var pressed := StyleBoxFlat.new()
+	pressed.bg_color = base_color.darkened(0.12)
+	pressed.border_color = accent_color
+	pressed.set_border_width_all(2)
+	pressed.set_corner_radius_all(8)
+	button.add_theme_stylebox_override("pressed", pressed)
 
 func _build_clear_panel() -> void:
 	clear_panel = PanelContainer.new()
@@ -2923,12 +2976,12 @@ func _refresh_mode_info_text() -> void:
 	var fixed_tutorial_best := _best_time_text_for(selected_difficulty, "fixed_tutorial")
 	var fixed_complex_best := _best_time_text_for(selected_difficulty, "fixed_complex")
 	var random_best := _best_time_text_for(selected_difficulty, "random")
-	mode_info_label.text = "固定(チュートリアル): 導線重視で学習向け\n固定(複雑): 分岐と迂回が多い本番向け\nデザイン: %s\n捕獲上限: %d\nベスト(固定-チュートリアル): %s\nベスト(固定-複雑): %s\nベスト(ランダム): %s" % [
-		_design_style_label(selected_design_style),
-		_catch_limit_for_difficulty(),
+	mode_info_label.text = "順番: ステージ → 難易度 → デザイン\nベスト 練習:%s / 複雑:%s / ランダム:%s\n捕獲上限:%d  デザイン:%s" % [
 		fixed_tutorial_best,
 		fixed_complex_best,
-		random_best
+		random_best,
+		_catch_limit_for_difficulty(),
+		_design_style_label(selected_design_style)
 	]
 
 func _difficulty_label(mode_name: String) -> String:
@@ -3021,7 +3074,7 @@ func _build_clear_result_text() -> String:
 
 	var layout_name := "ランダム"
 	if not current_layout_random:
-		layout_name = "固定(複雑)" if current_layout_complex else "固定(チュートリアル)"
+		layout_name = "固定(複雑)" if current_layout_complex else "固定(練習)"
 	var best_text := _best_time_text_for(selected_difficulty, layout_id)
 	var record_text := "ベスト: %s%s" % [best_text, " (更新)" if is_new_record else ""]
 	return "ランク: %s\n時間: %s\n捕獲回数: %d\n停電回数: %d\n掃討回数: %d\n封鎖回数: %d\n難易度: %s (%s)\nデザイン: %s\n%s\n次の目標: %s" % [
@@ -3040,15 +3093,12 @@ func _build_clear_result_text() -> String:
 
 func _next_run_tip() -> String:
 	if catch_count >= _catch_limit_for_difficulty() - 1:
-		return "敵に見られたら深追いせず、いったん視線を切ってから行動する。"
+		return "見つかった直後は無理せず、視線を切ってから再行動する。"
 	if not _is_power_restored():
-		return "開幕は最短でブレーカー2個を優先して復旧する。"
-	if collected_letters.size() < 3:
-		return "文字2個目までは探索、2個目取得後は出口側へ寄りながら回収する。"
+		return "最短でブレーカー3個を確認して復旧する。"
 	if not terminal_unlocked:
-		return "端末前で慌てないよう、入力前に周囲確認してから操作する。"
+		return "出口端末の前で周囲確認してから起動する。"
 	return "次は捕獲回数を減らしてAランク以上を狙う。"
-
 func _build_mobile_controls() -> void:
 	mobile_controls_root = Control.new()
 	mobile_controls_root.name = "MobileControls"
@@ -3722,3 +3772,6 @@ func _return_to_title() -> void:
 func _set_enemy_target_hidden(hidden: bool) -> void:
 	if patrol_enemy != null and patrol_enemy.has_method("set_target_hidden"):
 		patrol_enemy.call("set_target_hidden", hidden)
+
+
+
